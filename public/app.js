@@ -401,26 +401,20 @@ function mailBody(s) {
   const f = s.f, producer = (f.producerContact || '').trim();
   return `Hi all,\n\nPlease find attached the call sheet for ${f.shootTitle} (JN ${f.jobNumber}) on ${longDate(f.date, true)}.\n\nCrew call: ${f.callCrew}\nStudio: ${f.studio || 'TBC'}\nLocation: ${f.location || 'TBC'}\n\nPlease sign in at the studio on arrival and sign out on departure.${producer ? `\n\nAny questions, please contact ${producer}.` : ''}\n\nThanks`;
 }
-const b64 = async blob => { const bytes = new Uint8Array(await blob.arrayBuffer()); let bin = ''; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000)); return btoa(bin).replace(/.{76}/g, '$&\r\n'); };
-const hdr = v => /^[\x20-\x7e]*$/.test(v) ? v : `=?UTF-8?B?${btoa(unescape(encodeURIComponent(v)))}?=`;
-// A ready-to-send Outlook draft: opens in Outlook as a new email with the call sheet attached.
-async function outlookDraft() {
+// Same approach as the New Business app: a mailto link opens Outlook (the Mac's mail app) with the email filled in.
+// Browsers cannot attach files to a new email, so the Word call sheet downloads at the same moment, ready to drag in.
+function outlookDraft() {
   writeDraft();
   const s = state.sheet, msg = $('exportMsg');
-  msg.textContent = 'Preparing the email…';
-  try {
-    const docx = await buildCallSheetDocx(await template(), exportData(s));
-    const name = fileName(s), boundary = 'cs-' + Math.random().toString(36).slice(2);
-    const html = esc(mailBody(s)).replace(/\n/g, '<br>');
-    const eml = [
-      'X-Unsent: 1', `Subject: ${hdr(mailSubject(s))}`, 'MIME-Version: 1.0', `Content-Type: multipart/mixed; boundary="${boundary}"`, '',
-      `--${boundary}`, 'Content-Type: text/html; charset="UTF-8"', 'Content-Transfer-Encoding: base64', '', btoa(unescape(encodeURIComponent(`<div style="font-family:Calibri,Arial,sans-serif;font-size:11pt">${html}</div>`))).replace(/.{76}/g, '$&\r\n'), '',
-      `--${boundary}`, `Content-Type: application/vnd.openxmlformats-officedocument.wordprocessingml.document; name="${hdr(name)}"`, `Content-Disposition: attachment; filename="${hdr(name)}"`, 'Content-Transfer-Encoding: base64', '', await b64(docx), '',
-      `--${boundary}--`, ''
-    ].join('\r\n');
-    await saveFile(new Blob([eml], { type: 'message/rfc822' }), name.replace(/\.docx$/, '.eml'));
-    msg.textContent = 'Email downloaded. Open it and Outlook shows it as a new message with the call sheet attached, so you can add who it goes to.';
-  } catch (e) { msg.textContent = `The email could not be prepared${e?.message ? ': ' + e.message : '.'}`; }
+  const a = Object.assign(document.createElement('a'), { href: `mailto:?subject=${encodeURIComponent(mailSubject(s))}&body=${encodeURIComponent(mailBody(s))}` });
+  document.body.append(a); a.click(); a.remove();
+  msg.textContent = 'Opening Outlook…';
+  (async () => {
+    try {
+      await saveFile(await buildCallSheetDocx(await template(), exportData(s)), fileName(s));
+      msg.textContent = 'Outlook is open with the email filled in. Drag the downloaded call sheet into it, add who it goes to and send.';
+    } catch (e) { msg.textContent = `The call sheet could not be built${e?.message ? ': ' + e.message : '.'}`; }
+  })();
 }
 
 /* ---------- Events ---------- */
