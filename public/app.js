@@ -1,0 +1,469 @@
+// Seventy7 Call Sheets: every call sheet field filled from WorkBook, Daily Schedule and studio settings.
+import { buildCallSheetDocx } from './docx.js?v=4';
+import { SETTINGS } from './settings.js?v=4';
+
+const FIREBASE = { apiKey: 'AIzaSyAivEc83DU9sy44qgeU40aLY_dO24WgGAA', authDomain: 'seventy7-daily-schedule-prod.firebaseapp.com', projectId: 'seventy7-daily-schedule-prod', appId: '1:167301960239:web:e4d6d6c46a221db3efacda' };
+const API_BASE = 'https://europe-west2-seventy7-daily-schedule-prod.cloudfunctions.net/callSheetApi';
+const LIVE_LOCAL = location.hostname === 'localhost' && new URLSearchParams(location.search).has('live');
+const DEMO = window.CALL_SHEET_DEMO === true || (!/\.github\.io$/.test(location.hostname) && !LIVE_LOCAL) || new URLSearchParams(location.search).has('demo');
+const LOCAL_KEY = k => 'seventy7-callsheet:v2:' + k;
+
+const ROLE_ROWS = [
+  ['photographer', 'Photographer', true], ['videographer', 'Videographer', false], ['stylist', 'Stylist', true], ['artDirector', 'Art Director', true],
+  ['hmu', 'Hair and Makeup', true], ['assistant', 'Assistant / Digi Op / Set Builder', true], ['other', 'Other crew', false]
+];
+const LIST_FIELDS = {
+  crew: [['label', 'Role'], ['name', 'Name'], ['detail', 'Phone / email (optional)']],
+  talent: [['name', 'Model name'], ['label', 'Agency c/o'], ['detail', 'Agency contact']],
+  client: [['label', 'Job title'], ['name', 'Name'], ['detail', 'Contact details']],
+  schedule: [['time', 'Time'], ['activity', 'Activity']]
+};
+const SRC = { wb: 'WorkBook', ds: 'Daily Schedule', set: 'Settings', calc: 'Worked out' };
+
+const $ = id => document.getElementById(id);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const todayLocal = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London' }).format(new Date());
+const shiftDay = (d, n) => { const x = new Date(d + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+const ordinal = n => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
+function longDate(d, withDay) {
+  if (!d) return '';
+  const x = new Date(d + 'T12:00:00Z');
+  const day = withDay ? x.toLocaleString('en-GB', { weekday: 'long', timeZone: 'UTC' }) + ' ' : '';
+  return `${day}${ordinal(x.getUTCDate())} ${x.toLocaleString('en-GB', { month: 'long', timeZone: 'UTC' })} ${x.getUTCFullYear()}`;
+}
+const toMin = c => { const m = String(c).match(/^(\d{1,2})[.:](\d{2})\s*(am|pm)$/i); return m ? ((+m[1] % 12) + (m[3].toLowerCase() === 'pm' ? 12 : 0)) * 60 + +m[2] : null; };
+const fromMin = n => { const h = Math.floor(n / 60) % 24, m = n % 60; return `${h % 12 || 12}.${String(m).padStart(2, '0')} ${h < 12 ? 'am' : 'pm'}`; };
+const studioLabel = room => {
+  if (!room) return '';
+  let m = room.match(/^STUDIO (\d+) - (\d+)$/); if (m) return `Studio ${m[1]}, Set ${m[2]}`;
+  m = room.match(/^STUDIO (\d+)$/); if (m) return `Studio ${m[1]}`;
+  return room;
+};
+const contactLine = p => [p?.phone, p?.email].filter(Boolean).join(' / ');
+const rotaText = a => (!a?.am && !a?.pm) ? '' : (a.am && a.pm && a.am === a.pm) ? a.am : [a.am && `AM: ${a.am}`, a.pm && `PM: ${a.pm}`].filter(Boolean).join(' · ');
+
+const state = { data: null, client: null, jobId: null, date: null, sheet: null, api: null, saveTimer: 0, dirty: false, open: null };
+const jobs = () => state.data?.jobs || [];
+const currentJob = () => jobs().find(j => j.jobId === state.jobId);
+// The shape fromJob() expects: the job plus one scheduled day.
+function shoot(jobId, date) {
+  const j = jobs().find(x => x.jobId === jobId), d = j?.days.find(x => x.date === date);
+  return j && d ? { ...j, ...d, jobId: j.jobId, date } : null;
+}
+const jobKey = s => `${s.jobId}_${s.date}`;
+const shortDate = d => new Date(d + 'T12:00:00Z').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+
+/* ---------- WorkBook data ---------- */
+/* ---------- WorkBook data ---------- */
+async function connect() {
+  const [{ initializeApp }, auth] = await Promise.all([
+    import('https://www.gstatic.com/firebasejs/12.0.0/firebase-app.js'),
+    import('https://www.gstatic.com/firebasejs/12.0.0/firebase-auth.js')
+  ]);
+  const a = auth.getAuth(initializeApp(FIREBASE));
+  state.api = async (path, opts = {}) => {
+    if (!a.currentUser) throw Error('Please sign in again.');
+    const res = await fetch(API_BASE + path, { method: opts.method || 'GET', headers: { Authorization: `Bearer ${await a.currentUser.getIdToken()}`, ...(opts.body ? { 'Content-Type': 'application/json' } : {}) }, ...(opts.body ? { body: JSON.stringify(opts.body) } : {}), cache: 'no-store' });
+    const body = await res.json();
+    if (!res.ok) throw Error(body.error || 'The request failed.');
+    return body;
+  };
+  $('signIn').onclick = async () => {
+    try { const p = new auth.GoogleAuthProvider(); p.setCustomParameters({ prompt: 'select_account' }); await auth.signInWithPopup(a, p); }
+    catch (e) { $('authMessage').textContent = `Sign-in could not complete. Please try again. (${e.code})`; }
+  };
+  $('signOut').onclick = async () => { await auth.signOut(a); location.reload(); };
+  await new Promise(resolve => auth.onAuthStateChanged(a, user => {
+    $('authGate').hidden = !!user; $('app').hidden = !user;
+    if (user) resolve();
+  }));
+}
+
+function demoData() {
+  const t = todayLocal(), d = n => shiftDay(t, n);
+  const p = (name, title, phone, email) => ({ name, title, phone, email });
+  const c = (role, name, phone = '', email = '') => ({ role, name, phone, email });
+  const rota = n => [{ am: 'Kit Moran', pm: 'Kit Moran / Ella Shaw' }, { am: 'Ella Shaw', pm: 'Ella Shaw' }, { am: 'Jordan Pike', pm: 'Kit Moran' }][n % 3];
+  // producers and client services
+  const lena = p('Lena Fox', 'Producer', '07700 900120', 'lena.fox@example.com'), dev = p('Dev Shah', 'Senior Producer', '07700 900150', 'dev.shah@example.com'),
+    nia = p('Nia Brooks', 'Producer', '07700 900160', 'nia.brooks@example.com'), tom = p('Tom Reyes', 'Client Services', '07700 900121', 'tom.reyes@example.com'),
+    mo = p('Mo Ahmed', 'Account Manager', '', 'mo.ahmed@example.com'), cara = p('Cara Wilde', 'Client Services Director', '07700 900122', 'cara.wilde@example.com');
+  // crew
+  const sam = c('photographer', 'Sam Okafor', '07700 900111', 'sam.okafor@example.com'), ines = c('photographer', 'Ines Duarte', '07700 900140', 'ines.duarte@example.com'),
+    leo = c('photographer', 'Leo Tran', '07700 900141'), priya = c('stylist', 'Priya Lane', '07700 900112', 'priya.lane@example.com'), ruth = c('stylist', 'Ruth Abara', '', 'ruth.abara@example.com'),
+    jo = c('hmu', 'Jo Marsh', '07700 900113'), kemi = c('hmu', 'Kemi Adeyemi', '07700 900114'), theo = c('assistant', 'Theo Grant'), finn = c('assistant', 'Finn Doyle', '07700 900117'),
+    ana = c('videographer', 'Ana Kim', '07700 900118', 'ana.kim@example.com'), maya = c('artDirector', 'Maya Fenn', '', 'maya.fenn@example.com'), raf = c('other', 'Rafa Silva (set build)');
+  const day = (n, category, crew, callCrew, room) => ({ date: d(n), category, crew, callCrew, room, assistants: rota(n) });
+  return { extractedAt: new Date().toISOString(), jobs: [
+    { jobId: 15420, jobName: 'AW27 Knitwear Campaign', client: 'Northbank Knitwear', producer: lena, clientServices: tom, clientContact: p('Jane Whitlow', 'Brand Manager', '07700 900130', 'jane@example.com'),
+      days: [day(0, 'Model', [sam, priya, jo, theo, c('talent', 'Ava Rhodes'), c('talent', 'Kofi Mensah')], '8.30 am', 'STUDIO 6 - 2'), day(1, 'Model', [sam, priya, jo, theo, c('talent', 'Ava Rhodes')], '8.30 am', 'STUDIO 6 - 2'), day(2, 'Stills', [leo, priya], null, 'STUDIO 6 - 3')] },
+    { jobId: 15466, jobName: 'Knitwear Ecom Stills', client: 'Northbank Knitwear', producer: dev, clientServices: tom, clientContact: null,
+      days: [day(4, 'Stills', [ines, ruth, finn], null, 'STUDIO 7'), day(5, 'Stills', [ines, ruth], null, 'STUDIO 7')] },
+    { jobId: 15388, jobName: 'SS27 Bags Stills', client: 'Halden Leather', producer: lena, clientServices: mo, clientContact: p('Oscar Hale', 'Ecommerce Lead', '', 'oscar@example.com'),
+      days: [day(0, 'Stills', [ines, ruth], null, 'STUDIO 7')] },
+    { jobId: 15402, jobName: 'Spring Home Film', client: 'Marlow Home', producer: dev, clientServices: cara, clientContact: p('Ruby Lane', 'Creative Lead', '07700 900131', 'ruby@example.com'),
+      days: [day(1, 'Prep', [raf, finn], '7.30 am', 'STUDIO 4'), day(2, 'Creative', [sam, ana, maya, finn, c('talent', 'Isla Grey')], '7.00 am', 'STUDIO 4'), day(3, 'Pack Down', [raf], '10.00 am', 'STUDIO 4')] },
+    { jobId: 15431, jobName: 'Holiday Gift Sets', client: 'Oriel Beauty', producer: nia, clientServices: null, clientContact: null,
+      days: [day(3, 'Stills', [ines], null, null)] },
+    { jobId: 15412, jobName: 'Resort 27 Lookbook', client: 'Calder & Vine', producer: nia, clientServices: cara, clientContact: p('Elena Ruiz', 'Head of Marketing', '07700 900132', 'elena@example.com'),
+      days: [day(1, 'Model', [leo, priya, kemi, theo, c('talent', 'Mae Okoro'), c('talent', 'Lucas Brandt'), c('talent', 'Sofia Lind')], '8.00 am', 'STUDIO 4'), day(6, 'Model', [leo, priya, kemi, c('talent', 'Mae Okoro')], '8.00 am', 'STUDIO 4')] },
+    { jobId: 15447, jobName: 'Trainer Launch Social Cutdowns', client: 'Pace Athletic', producer: dev, clientServices: tom, clientContact: p('Jamie Cole', 'Social Producer', '', 'jamie@example.com'),
+      days: [day(4, 'Creative', [ana, maya, finn, c('talent', 'Dani Shaw')], '9.30 am', 'STUDIO 5')] },
+    { jobId: 15455, jobName: 'Fine Jewellery Close-ups', client: 'Aurelia Fine Jewellery', producer: lena, clientServices: mo, clientContact: p('Hugo Marchetti', 'Creative Director', '07700 900133', 'hugo@example.com'),
+      days: [day(2, 'Stills', [sam, c('stylist', 'Grace Wu (jewellery stylist)', '07700 900119')], null, 'STUDIO 2'), day(5, 'Model', [sam, kemi, c('talent', 'Hand model: Nina Patel')], '9.00 am', 'STUDIO 2')] },
+    { jobId: 15460, jobName: 'Kids Winter Range', client: 'Little Fern', producer: nia, clientServices: tom, clientContact: p('Amy Ford', 'Brand Manager', '07700 900134', 'amy@example.com'),
+      days: [day(7, 'Model', [ines, ruth, jo, theo, c('talent', 'Two child models (chaperoned)')], '9.30 am', 'STUDIO 7')] },
+    { jobId: 15471, jobName: 'Homeware 360 Spins', client: 'Marlow Home', producer: dev, clientServices: cara, clientContact: null,
+      days: [day(6, 'Stills', [leo, finn], null, 'STUDIO 2')] }
+  ] };
+}
+
+async function loadJobs(refresh) {
+  $('syncText').textContent = 'Reading WorkBook…'; $('syncDot').classList.remove('warn');
+  try {
+    state.data = DEMO ? demoData() : await state.api(`/api/jobs${refresh ? '?refresh=1' : ''}`);
+    const first = todayLocal(), last = shiftDay(first, 7);
+    state.data.jobs = (state.data.jobs || []).map(j => ({ ...j, days: (j.days || []).filter(x => x.date >= first && x.date <= last) })).filter(j => j.days.length);
+    const at = new Date(state.data.extractedAt);
+    $('syncText').textContent = DEMO ? 'Sample data' : `WorkBook read ${at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`;
+  } catch (e) {
+    $('syncDot').classList.add('warn'); $('syncText').textContent = e.message || 'WorkBook could not be loaded';
+  }
+  // keep the current choice if it is still scheduled
+  if (state.jobId && !currentJob()) { state.jobId = null; state.date = null; }
+  if (state.date && !currentJob()?.days.some(d => d.date === state.date)) state.date = null;
+  renderPickers();
+  if (state.date) openSheet(); else { $('work').hidden = true; state.sheet = null; }
+}
+
+/* ---------- Build a call sheet from WorkBook ---------- */
+function fromJob(j, date) {
+  const src = {};
+  const set = (k, v, s) => { if (String(v ?? '').trim()) src[k] = s; return v ?? ''; };
+  const byRole = r => j.crew.filter(c => c.role === r);
+  const crew = ROLE_ROWS.filter(([k]) => byRole(k).length).map(([k, label]) => {
+    const ppl = byRole(k);
+    return { label, name: ppl.map(p => p.name).join(' / '), detail: '', src: ppl.length ? 'wb' : '' };
+  });
+  if (j.producer?.name) crew.push({ label: 'Production', name: j.producer.name, detail: contactLine(j.producer), src: 'wb' });
+  if (j.clientServices?.name) crew.push({ label: 'Client Services', name: j.clientServices.name, detail: contactLine(j.clientServices), src: 'wb' });
+  if (rotaText(j.assistants)) crew.push({ label: 'Seventy7 Studio Assistant', name: rotaText(j.assistants), detail: '', src: 'ds' });
+  const talentPeople = byRole('talent');
+  const call = j.callCrew || SETTINGS.defaultCall;
+  const shift = (toMin(call) ?? 540) - 540;
+  const base = talentPeople.length || j.category === 'Model' ? SETTINGS.schedule : SETTINGS.scheduleNoTalent;
+  const producer = j.producer ? [j.producer.name, j.producer.phone || j.producer.email].filter(Boolean).join(' ') : '';
+  const f = {
+    shootTitle: set('shootTitle', j.jobName || `${j.client} ${j.category}`, 'wb'),
+    jobNumber: set('jobNumber', String(j.jobId), 'wb'),
+    date: set('date', date, 'wb'),
+    location: set('location', SETTINGS.address, 'set'),
+    studio: set('studio', studioLabel(j.room), 'ds'),
+    producerContact: set('producerContact', producer, 'wb'),
+    callCrew: set('callCrew', call, j.callCrew ? 'wb' : 'set'),
+    callTalent: set('callTalent', call, j.callCrew ? 'wb' : 'set'),
+    callClient: set('callClient', call, j.callCrew ? 'wb' : 'set'),
+    clientHeading: set('clientHeading', j.client.toUpperCase() + ':', 'wb'),
+    cateringFor: talentPeople.length ? 'all' : 'crew', lunchTime: SETTINGS.lunchTime,
+    police: set('police', SETTINGS.nearestPolice, 'set')
+  };
+  return {
+    key: `${j.jobId}_${date}`, jobId: j.jobId, wbSnapshot: snapshot(j), src, f, crew,
+    talent: talentPeople.length ? talentPeople.map(p => ({ name: p.name, label: 'c/o Seventy7', detail: contactLine(p) || [j.producer?.name, j.producer?.phone].filter(Boolean).join(' ') , src: 'wb' })) : [{ name: 'No talent booked', label: '', detail: '' }],
+    client: j.clientContact ? [{ label: j.clientContact.title || 'Client contact', name: j.clientContact.name, detail: contactLine(j.clientContact), src: 'wb' }] : [{ label: 'Client contact', name: j.clientServices?.name ? `Via ${j.clientServices.name}, Seventy7 Client Services` : 'Via Seventy7 Client Services', detail: '', src: 'calc' }],
+    schedule: base.map(([time, activity]) => ({ time: shift && toMin(time) != null ? fromMin(toMin(time) + shift) : time, activity }))
+  };
+}
+const snapshot = j => JSON.stringify({ crew: j.crew.map(c => c.role + c.name), room: j.room, producer: j.producer?.name, cs: j.clientServices?.name, a: j.assistants });
+
+function exportData(s) {
+  const f = s.f;
+  const cat = { all: 'Lunches for all to be provided at ', talent: 'Lunches for talent to be provided at ', crew: 'Lunches for crew to be provided at ' }[f.cateringFor];
+  return {
+    fields: {
+      title: [f.shootTitle, f.jobNumber].filter(x => x?.trim()).join(' – ').toUpperCase(),
+      date: longDate(f.date), location: f.location, studio: f.studio,
+      contact: [f.producerContact, SETTINGS.productionEmail].filter(x => x?.trim()).join('; '),
+      callCrew: f.callCrew, callTalent: f.callTalent, callClient: f.callClient,
+      clientHeading: f.clientHeading, catering: cat ? `${cat}${f.lunchTime || SETTINGS.lunchTime}.` : 'No lunch provided. Please bring your own.',
+      police: f.police
+    },
+    crew: s.crew.filter(r => r.label || r.name),
+    talent: s.talent.filter(r => r.name || r.label || r.detail),
+    client: s.client.filter(r => r.label || r.name || r.detail),
+    schedule: s.schedule.filter(r => r.time || r.activity)
+  };
+}
+
+/* ---------- Rendering ---------- */
+/* ---------- Glass pill dropdowns ---------- */
+function options(kind) {
+  if (kind === 'client') {
+    const map = new Map();
+    for (const j of jobs()) { const e = map.get(j.client) || { value: j.client, label: j.client, n: 0 }; e.n++; map.set(j.client, e); }
+    return [...map.values()].sort((a, b) => a.label.localeCompare(b.label)).map(e => ({ ...e, note: `${e.n} job${e.n > 1 ? 's' : ''}` }));
+  }
+  if (kind === 'job') return jobs().filter(j => j.client === state.client).map(j => ({ value: j.jobId, label: j.jobName || 'Job', note: `JN ${j.jobId}` }));
+  return (currentJob()?.days || []).map(d => ({ value: d.date, label: longDate(d.date, true), note: d.room ? studioLabel(d.room) : 'No room yet' }));
+}
+const PICKERS = {
+  client: { label: 'Client', ph: 'Choose a client', show: v => v },
+  job: { label: 'Job name and number', ph: 'Choose a job', show: v => jobs().find(x => x.jobId === v)?.jobName || '' },
+  date: { label: 'Shoot date', ph: 'Choose a date', show: v => v ? `${shortDate(v)} ${v.slice(0, 4)}` : '' }
+};
+const valueOf = k => ({ client: state.client, job: state.jobId, date: state.date })[k];
+const enabled = k => k === 'client' ? jobs().length > 0 : k === 'job' ? !!state.client : !!state.jobId;
+function renderPickers() {
+  for (const k of Object.keys(PICKERS)) {
+    const p = PICKERS[k], v = valueOf(k), open = state.open === k, shown = v != null ? p.show(v) : '';
+    const opts = open ? options(k) : [];
+    const search = open && k === 'client' && opts.length > 7;
+    $('pick-' + k).innerHTML = `<button type="button" class="pill ${shown ? 'done' : ''}" id="btn-${k}" aria-haspopup="listbox" aria-expanded="${open}" ${enabled(k) ? '' : 'disabled'}>
+      <span class="txt"><small>${k === 'job' && v != null ? `Job · JN ${esc(v)}` : p.label}</small><b class="${shown ? '' : 'ph'}">${esc(shown || (k === 'client' && !jobs().length ? (state.data ? 'Nothing scheduled' : 'Loading…') : p.ph))}</b></span><span class="chev" aria-hidden="true">▾</span></button>
+      ${open ? `<div class="menu glass">${search ? `<input id="menuSearch" type="search" placeholder="Search clients" aria-label="Search clients" autocomplete="off">` : ''}
+        <ul role="listbox" id="list-${k}" aria-label="${p.label}">${optionItems(k, opts)}</ul></div>` : ''}`;
+  }
+}
+function optionItems(k, opts, q = '') {
+  const shown = opts.filter(o => !q || o.label.toLowerCase().includes(q.toLowerCase()));
+  return shown.length ? shown.map((o, i) => `<li role="option" id="opt-${k}-${i}" data-v="${esc(o.value)}" aria-selected="${String(o.value) === String(valueOf(k))}"><span>${esc(o.label)}</span><small>${esc(o.note || '')}</small></li>`).join('') : '<li class="none" aria-disabled="true">No matches</li>';
+}
+function openMenu(k) {
+  state.open = state.open === k ? null : k; renderPickers();
+  if (state.open) { const s = $('menuSearch'); (s || $('btn-' + k)).focus(); highlight(k, Math.max(0, [...document.querySelectorAll(`#list-${k} li[role=option]`)].findIndex(li => li.getAttribute('aria-selected') === 'true'))); }
+}
+function highlight(k, i) {
+  const items = [...document.querySelectorAll(`#list-${k} li[role=option]`)]; if (!items.length) return;
+  i = (i + items.length) % items.length; items.forEach((li, n) => li.classList.toggle('active', n === i));
+  items[i].scrollIntoView({ block: 'nearest' }); state.active = i;
+}
+function choose(k, raw) {
+  state.open = null;
+  if (k === 'client') { if (raw !== state.client) { state.client = raw; state.jobId = null; state.date = null; } }
+  if (k === 'job') { const v = Number(raw); if (v !== state.jobId) { state.jobId = v; state.date = null; } }
+  if (k === 'date') state.date = raw;
+  // Only one choice left? Take it, so the producer is not asked twice.
+  if (k === 'client') { const o = options('job'); if (o.length === 1) { state.jobId = o[0].value; state.date = null; } }
+  if (k !== 'date' && state.jobId && !state.date) { const o = options('date'); if (o.length === 1) state.date = o[0].value; }
+  renderPickers();
+  if (state.date) openSheet();
+  else { $('work').hidden = true; state.sheet = null; const next = !state.jobId ? 'job' : 'date'; if (enabled(next)) openMenu(next); }
+}
+function factsHtml(s) {
+  const f = s.f, crew = s.crew.filter(r => r.name).length;
+  return [['Job', `${f.shootTitle} · JN ${f.jobNumber}`], ['Date', longDate(f.date, true)], ['Studio', f.studio || 'Not placed yet'], ['Crew call', f.callCrew], ['Producer', f.producerContact || 'Not set in WorkBook'], ['Crew', `${crew} people`]]
+    .map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join('');
+}
+async function openSheet() {
+  writeDraft();
+  const sh = shoot(state.jobId, state.date); if (!sh) return;
+  const draft = await loadDraft(jobKey(sh));
+  state.sheet = draft || fromJob(sh, sh.date);
+  $('draftState').textContent = draft ? `Edited ${new Date(draft.savedAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}` : '';
+  $('exportMsg').textContent = '';
+  $('work').hidden = false;
+  renderEditor();
+}
+
+function rowHtml(list, r, i) {
+  const tag = r.src ? `<span class="src">${SRC[r.src]}</span>` : '';
+  return `<div class="row ${list}">${LIST_FIELDS[list].map(([k, label], n) => `<label><span>${esc(label)}${n === 0 ? tag : ''}</span><input data-list="${list}" data-i="${i}" data-k="${k}" value="${esc(r[k])}"></label>`).join('')}
+    <button type="button" class="x" data-del="${list}" data-i="${i}" aria-label="Remove ${esc(r.label || r.name || r.time || 'row')}">×</button></div>`;
+}
+function renderEditor() {
+  const s = state.sheet;
+  $('work').hidden = !s; if (!s) return;
+  const j = shoot(s.jobId, s.f.date) || shoot(state.jobId, state.date);
+  $('editorTitle').textContent = j ? j.client : 'Call sheet';
+  $('facts').innerHTML = factsHtml(s);
+  for (const el of document.querySelectorAll('[data-f]')) {
+    el.value = s.f[el.dataset.f] ?? '';
+    const lab = el.closest('label')?.querySelector('.src');
+    if (lab) lab.textContent = s.src?.[el.dataset.f] ? SRC[s.src[el.dataset.f]] : '';
+  }
+  for (const list of Object.keys(LIST_FIELDS)) $('list-' + list).innerHTML = s[list].map((r, i) => rowHtml(list, r, i)).join('');
+  const changed = j && s.wbSnapshot !== snapshot(j);
+  $('wbNotice').hidden = !changed;
+  if (changed) $('wbNotice').innerHTML = 'WorkBook or Daily Schedule has changed for this job since this draft was saved.<button type="button" id="pullCrew">Use the latest</button>';
+  renderPreview();
+}
+
+const hl = (v, ph) => String(v ?? '').trim() ? esc(v).replace(/\n/g, '<br>') : `<mark>${esc(ph)}</mark>`;
+function renderPreview() {
+  const d = exportData(state.sheet), f = d.fields, s = state.sheet.f;
+  const title = s.shootTitle?.trim() ? esc(s.shootTitle) + (s.jobNumber?.trim() ? ' – ' + esc(s.jobNumber) : ' – <mark>JOB NUMBER</mark>') : '<mark>SHOOT BRIEF/TITLE – JOB NUMBER</mark>';
+  const rows = (list, ph) => (list.length ? list : [{}]).map(r => `<tr><td>${hl(r.label, ph[0])}</td><td>${hl(r.name, ph[1])}${ph[2] && (r.detail || !list.length) ? `<span class="detail">${hl(r.detail, ph[2])}</span>` : ''}</td></tr>`).join('');
+  const talent = (d.talent.length ? d.talent : [{}]).map(r => r.name && !r.label && !r.detail ? `<tr><td></td><td>${esc(r.name)}</td></tr>` : `<tr><td>${hl(r.label, 'Agency c/o Seventy7/client')}<span class="detail">${hl(r.detail, 'Contact details')}</span></td><td>${hl(r.name, 'Model name')}</td></tr>`).join('');
+  $('preview').innerHTML = `
+  <div class="head"><img src="${esc(window.CALL_SHEET_LOGO || 'assets/call-sheet-logo.png')}" alt="Seventy7"><span>CALL SHEET</span></div>
+  <p class="title">${title}</p>
+  <div class="kv"><span>Date</span><span>${hl(f.date, 'Date')}</span><span>Location</span><span>${hl(f.location, 'Address')}</span><span>Studio</span><span>${hl(f.studio, 'Studio, set')}</span><span>Contact</span><span>${s.producerContact?.trim() ? esc(s.producerContact) : '<mark>Producer cell or Teams phone</mark>'}; ${esc(SETTINGS.productionEmail)}</span></div>
+  <hr><h3>Call times:</h3>
+  <div class="kv"><span>Crew</span><span>${hl(f.callCrew, '9.00 am')}</span><span>Talent</span><span>${hl(f.callTalent, '9.00 am')}</span><span>Client</span><span>${hl(f.callClient, '9.00 am')}</span></div>
+  <p class="red">Everyone attending must sign in at the studio on arrival and sign out on departure.</p>
+  <p class="it">This is a fire safety measure and must be adhered to, please sign in as a visitor for your producer or account manager.</p>
+  <hr><h3>Crew:</h3><table>${rows(d.crew, ['Role', 'Name', 'Phone number / email'])}</table>
+  <h3>Talent:</h3><table>${talent}</table>
+  <p class="it">n.b. All models please come with seamless nude underwear and tidy nails (hands and toes).</p>
+  <h3>${hl(f.clientHeading, 'CLIENT NAME:')}</h3><table>${rows(d.client, ['Job Title', 'Name', ''])}</table>
+  <h3>Point of contact:</h3><p class="redb">For any questions or issues on set please speak to your Producer.</p><p class="redb">For any equipment support, please speak to your Producer or the Studio Assistant.</p>
+  <hr><h3>Shoot day schedule</h3><table>${(d.schedule.length ? d.schedule : [{}]).map(r => `<tr><td>${hl(r.time, 'Time')}</td><td>${hl(r.activity, 'Activity')}</td></tr>`).join('')}</table>
+  <hr><h3>Shoot notes</h3>
+  <div class="kv wide"><span>Catering</span><span>${esc(f.catering)}</span><span>Wrap</span><span>Shooting finished between 5-5.15pm to allow time for processing and packing up.</span>
+  <span>BTS + content</span><span>No behind-the-scenes, social or other content with any product or aspects of the shoot creative to be shared until the project is live. Please check with your producer or client contact for dates, or if you want to check whether any shots are safe to share.</span>
+  <span>Health and Safety</span><span>Please report any accidents to the producer immediately.<br>If any hazardous situation is identified, please report this to the producer immediately and call a stop to any work that endangers the safety of yourself or others until it is resolved.<ul><li>Nearest Hospital: Chelsea and Westminster Hospital</li><li>Nearest Police: ${hl(f.police, 'Add in settings')}</li><li>Non-emergency healthline: 111</li></ul>Any electrical equipment brought on set needs to be safety tagged and tested.</span></div>
+  <hr><h3>Location</h3>
+  <p><b>Public Transport:</b><br>We are based on Peterborough Road, a 15-minute walk from the District Line at Parsons Green Station or the overground at Imperial Wharf station, and a 10-minute walk from Southwestern Railway at Wandsworth Town Station.</p>
+  <img class="map" src="${window.CALL_SHEET_MAP_STUDIO || 'assets/map-studio.jpg'}" alt="Map showing the Seventy7 studio on Peterborough Road, near Hurlingham Park and the river">
+  <p><b>Driving</b><br>Please note, the area is part of a ‘Clean Air Neighbourhood,’ if driving to the studios please refer to the map below. If you pass through the cameras shown you will receive a fine.<br>More information available here: <a href="https://www.lbhf.gov.uk/transport-and-roads/clean-air-neighbourhoods/south-fulham-clean-air-neighbourhood-project" target="_blank" rel="noopener">lbhf.gov.uk South Fulham Clean Air Neighbourhood</a></p>
+  <img class="map" src="${window.CALL_SHEET_MAP_CLEAN_AIR || 'assets/map-clean-air.jpg'}" alt="South Fulham Clean Air Neighbourhood map showing entry points and traffic cameras">
+  <p><b>Parking:</b><br>Secure off-street parking is available on site for £20 per day.<br>If you have booked parking client service will share directions with you.</p>
+  <hr><h3>Location</h3><div class="kv wide"><span>Public transport</span><span>Peterborough Road, a 15-minute walk from Parsons Green (District Line) or Imperial Wharf (Overground), 10 minutes from Wandsworth Town. Maps are included in the Word file.</span><span>Driving</span><span>Clean Air Neighbourhood: follow the camera map in the Word file to avoid a fine.</span><span>Parking</span><span>Secure off-street parking on site, £20 per day. Client services share directions if you have booked.</span></div>`;
+  const left = $('preview').querySelectorAll('mark').length;
+  $('leftCount').textContent = left ? `${left} ${left === 1 ? 'item' : 'items'} still to fill` : 'Everything is filled';
+  $('leftCount').classList.toggle('ok', !left);
+  $('readyState').textContent = left ? `Nearly ready: ${left} to fill` : 'Ready to send';
+  if (state.sheet) { $('facts').innerHTML = factsHtml(state.sheet); }
+}
+
+/* ---------- Drafts: saved to the server, with a local copy ---------- */
+function writeDraft() {
+  clearTimeout(state.saveTimer); state.saveTimer = 0;
+  if (!state.dirty || !state.sheet) return;
+  state.dirty = false;
+  const s = { ...state.sheet, savedAt: new Date().toISOString() };
+  try { localStorage.setItem(LOCAL_KEY(s.key), JSON.stringify(s)); } catch {}
+  if (DEMO || !state.api) { $('draftState').textContent = 'Draft saved in this browser'; return; }
+  state.api(`/api/draft?key=${encodeURIComponent(s.key)}`, { method: 'PUT', body: s })
+    .then(() => { $('draftState').textContent = 'Draft saved'; })
+    .catch(() => { $('draftState').textContent = 'Saved in this browser only, the server could not be reached'; });
+}
+function saveDraft() { state.dirty = true; clearTimeout(state.saveTimer); state.saveTimer = setTimeout(writeDraft, 800); }
+async function loadDraft(key) {
+  let local = null; try { local = JSON.parse(localStorage.getItem(LOCAL_KEY(key)) || 'null'); } catch {}
+  if (DEMO || !state.api) return local;
+  try { const r = await state.api(`/api/draft?key=${encodeURIComponent(key)}`); const remote = r.draft ? JSON.parse(r.draft.json) : null; return [remote, local].filter(Boolean).sort((a, b) => (b.savedAt || '').localeCompare(a.savedAt || ''))[0] || null; }
+  catch { return local; }
+}
+
+/* ---------- Export ---------- */
+let templateBytes = null;
+async function template() {
+  if (templateBytes) return templateBytes;
+  if (window.CALL_SHEET_TEMPLATE_B64) templateBytes = Uint8Array.from(atob(window.CALL_SHEET_TEMPLATE_B64), c => c.charCodeAt(0));
+  else { const r = await fetch('assets/call-sheet-template.docx?v=3'); if (!r.ok) throw Error('The call sheet template could not be loaded.'); templateBytes = await r.arrayBuffer(); }
+  return templateBytes;
+}
+async function saveFile(blob, name) {
+  const host = window.claude?.use ? await window.claude.use('downloads') : null;
+  if (host) { await host.save({ filename: name, data: blob }); return; }
+  const url = URL.createObjectURL(blob);
+  const a = Object.assign(document.createElement('a'), { href: url, download: name });
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+function fileName(sheet) { const s = sheet.f; return `Call Sheet - ${[s.shootTitle, s.jobNumber].filter(x => x?.trim()).join(' ').replace(/[\\/:*?"<>|]+/g, '-')} - ${s.date}.docx`; }
+async function download() {
+  writeDraft();
+  const left = $('preview').querySelectorAll('mark').length, name = fileName(state.sheet);
+  $('exportMsg').textContent = 'Building the Word file…';
+  try {
+    await saveFile(await buildCallSheetDocx(await template(), exportData(state.sheet)), name);
+    $('exportMsg').textContent = left ? `Downloaded. ${left} highlighted ${left === 1 ? 'item is' : 'items are'} still blank.` : 'Downloaded.';
+  } catch (e) { $('exportMsg').textContent = `Download did not complete${e?.message ? ': ' + e.message : '.'}`; }
+}
+
+
+/* ---------- Outlook ---------- */
+const mailSubject = s => `Call sheet: ${s.f.shootTitle} – JN ${s.f.jobNumber} – ${longDate(s.f.date, true)}`;
+function mailBody(s) {
+  const f = s.f, producer = (f.producerContact || '').trim();
+  return `Hi all,\n\nPlease find attached the call sheet for ${f.shootTitle} (JN ${f.jobNumber}) on ${longDate(f.date, true)}.\n\nCrew call: ${f.callCrew}\nStudio: ${f.studio || 'TBC'}\nLocation: ${f.location || 'TBC'}\n\nPlease sign in at the studio on arrival and sign out on departure.${producer ? `\n\nAny questions, please contact ${producer}.` : ''}\n\nThanks`;
+}
+const b64 = async blob => { const bytes = new Uint8Array(await blob.arrayBuffer()); let bin = ''; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000)); return btoa(bin).replace(/.{76}/g, '$&\r\n'); };
+const hdr = v => /^[\x20-\x7e]*$/.test(v) ? v : `=?UTF-8?B?${btoa(unescape(encodeURIComponent(v)))}?=`;
+// A ready-to-send Outlook draft: opens in Outlook as a new email with the call sheet attached.
+async function outlookDraft() {
+  writeDraft();
+  const s = state.sheet, msg = $('exportMsg');
+  msg.textContent = 'Preparing the email…';
+  try {
+    const docx = await buildCallSheetDocx(await template(), exportData(s));
+    const name = fileName(s), boundary = 'cs-' + Math.random().toString(36).slice(2);
+    const html = esc(mailBody(s)).replace(/\n/g, '<br>');
+    const eml = [
+      'X-Unsent: 1', `Subject: ${hdr(mailSubject(s))}`, 'MIME-Version: 1.0', `Content-Type: multipart/mixed; boundary="${boundary}"`, '',
+      `--${boundary}`, 'Content-Type: text/html; charset="UTF-8"', 'Content-Transfer-Encoding: base64', '', btoa(unescape(encodeURIComponent(`<div style="font-family:Calibri,Arial,sans-serif;font-size:11pt">${html}</div>`))).replace(/.{76}/g, '$&\r\n'), '',
+      `--${boundary}`, `Content-Type: application/vnd.openxmlformats-officedocument.wordprocessingml.document; name="${hdr(name)}"`, `Content-Disposition: attachment; filename="${hdr(name)}"`, 'Content-Transfer-Encoding: base64', '', await b64(docx), '',
+      `--${boundary}--`, ''
+    ].join('\r\n');
+    await saveFile(new Blob([eml], { type: 'message/rfc822' }), name.replace(/\.docx$/, '.eml'));
+    msg.textContent = 'Email downloaded. Open it and Outlook shows it as a new message with the call sheet attached, so you can add who it goes to.';
+  } catch (e) { msg.textContent = `The email could not be prepared${e?.message ? ': ' + e.message : '.'}`; }
+}
+
+/* ---------- Events ---------- */
+function bind() {
+  const pk = document.querySelector('.pickers');
+  pk.addEventListener('click', e => {
+    e.stopPropagation();
+    const li = e.target.closest('li[role=option]'); if (li) { choose(li.closest('ul').id.slice(5), li.dataset.v); return; }
+    const b = e.target.closest('.pill'); if (b && !b.disabled) openMenu(b.id.slice(4));
+  });
+  pk.addEventListener('input', e => { if (e.target.id === 'menuSearch') { $('list-client').innerHTML = optionItems('client', options('client'), e.target.value); highlight('client', 0); } });
+  pk.addEventListener('keydown', e => {
+    const k = state.open;
+    if (!k) { if ((e.key === 'ArrowDown') && e.target.classList.contains('pill')) { e.preventDefault(); openMenu(e.target.id.slice(4)); } return; }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); highlight(k, (state.active ?? -1) + (e.key === 'ArrowDown' ? 1 : -1)); }
+    else if (e.key === 'Enter') { const li = document.querySelector(`#list-${k} li.active`); if (li) { e.preventDefault(); choose(k, li.dataset.v); } }
+    else if (e.key === 'Escape') { e.preventDefault(); state.open = null; renderPickers(); $('btn-' + k).focus(); }
+  });
+  document.addEventListener('click', e => { if (state.open && !e.target.closest('.pickers')) { state.open = null; renderPickers(); } });
+  $('refreshBtn').onclick = () => loadJobs(true);
+  const ed = $('editor');
+  ed.addEventListener('submit', e => e.preventDefault());
+  ed.addEventListener('input', e => {
+    const t = e.target, s = state.sheet; if (!s) return;
+    if (t.dataset.f) { s.f[t.dataset.f] = t.value; if (s.src) delete s.src[t.dataset.f]; const lab = t.closest('label')?.querySelector('.src'); if (lab) lab.textContent = ''; }
+    else if (t.dataset.list) { s[t.dataset.list][+t.dataset.i][t.dataset.k] = t.value; }
+    else return;
+    renderPreview(); saveDraft();
+  });
+  ed.addEventListener('change', e => { if (e.target.tagName === 'SELECT') e.target.dispatchEvent(new Event('input', { bubbles: true })); });
+  ed.addEventListener('click', e => {
+    const s = state.sheet; if (!s) return;
+    const del = e.target.closest('[data-del]'), add = e.target.closest('[data-add]');
+    if (del) { s[del.dataset.del].splice(+del.dataset.i, 1); renderEditor(); saveDraft(); }
+    if (add) {
+      const list = add.dataset.add; s[list].push(Object.fromEntries(LIST_FIELDS[list].map(([k]) => [k, ''])));
+      renderEditor(); saveDraft();
+      const inputs = $('list-' + list).querySelectorAll('input'); inputs[inputs.length - LIST_FIELDS[list].length]?.focus();
+    }
+    if (e.target.id === 'pullCrew') {
+      const fresh = fromJob(shoot(s.jobId, s.f.date), s.f.date);
+      const extra = s.crew.filter(r => !fresh.crew.some(n => n.label === r.label));
+      s.crew = [...fresh.crew.map(r => { const old = s.crew.find(o => o.label === r.label); return { ...r, detail: r.detail || old?.detail || '' }; }), ...extra];
+      for (const k of ['studio', 'location', 'producerContact', 'callCrew', 'callTalent', 'callClient']) s.f[k] = fresh.f[k];
+      s.wbSnapshot = fresh.wbSnapshot; renderEditor(); saveDraft();
+    }
+  });
+  $('resetBtn').onclick = () => {
+    const sh = shoot(state.jobId, state.date); if (!sh) return;
+    try { localStorage.removeItem(LOCAL_KEY(jobKey(sh))); } catch {}
+    state.sheet = fromJob(sh, sh.date); state.dirty = true; writeDraft();
+    $('draftState').textContent = ''; renderEditor();
+  };
+  $('downloadBtn').onclick = download;
+  $('outlookBtn').onclick = outlookDraft;
+  if (window.claude) $('printBtn').hidden = true;
+  $('printBtn').onclick = () => window.print();
+  addEventListener('pagehide', writeDraft);
+}
+
+async function main() {
+  bind();
+  if (DEMO) { $('app').hidden = false; $('demoNote').hidden = false; $('signOut').hidden = true; }
+  else await connect();
+  renderPickers();
+  await loadJobs();
+}
+main();

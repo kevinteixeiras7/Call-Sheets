@@ -1,0 +1,60 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f1f0ec"><title>Seventy7 Call Sheets</title><meta name="claude:search" content="A call sheet generator for a photo and video studio. A producer picks a client, a job and a shoot date from three frosted glass pill dropdowns, and the call sheet fills itself from the studio's booking system: title and job number, studio, call times, crew, producer, client contacts and schedule, shown as the printed page and downloaded as a Word document."><meta name="description" content="Seventy7 call sheets, filled from WorkBook."><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Playfair+Display:ital,wght@0,500;1,500&display=swap" rel="stylesheet"><link rel="stylesheet" href="styles.css?v=4"></head>
+<body>
+<div class="glow" aria-hidden="true"><i></i><i></i><i></i></div>
+<section id="authGate" class="auth-gate" hidden><div class="glass auth-card"><span class="product-mark">CS</span><h1>Call Sheets</h1><p>Seventy7 London</p><button id="signIn" type="button">Sign in with Google</button><p id="authMessage" role="status">Sign in with your Seventy7 Google account.</p></div></section>
+<div id="app" hidden>
+<header class="topbar"><a class="product" href="#" aria-label="Call Sheets home"><span class="product-mark">CS</span><span><b>Call Sheets</b><small>Seventy7 London</small></span></a><div class="top-actions"><span class="sync-state"><i id="syncDot"></i><span id="syncText" role="status">Loading WorkBook</span></span><button id="refreshBtn" class="chip" type="button">↻ Refresh</button><button id="signOut" class="chip" type="button">Sign out</button></div></header>
+<main>
+<section class="hero">
+  <h1>Make a call sheet</h1>
+  <p class="lede">Choose the client, the job and the shoot day. Everything scheduled in WorkBook fills in for you.</p>
+  <div class="pickers glass" role="group" aria-label="Choose the shoot">
+    <div class="picker" id="pick-client"></div>
+    <span class="joiner" aria-hidden="true">→</span>
+    <div class="picker" id="pick-job"></div>
+    <span class="joiner" aria-hidden="true">→</span>
+    <div class="picker" id="pick-date"></div>
+  </div>
+  <p id="demoNote" class="demo-note" hidden>Sample jobs shown. On the live site the lists come from what is scheduled in WorkBook.</p>
+</section>
+
+<section class="result" id="work" hidden>
+  <aside class="summary glass">
+    <p class="kicker" id="readyState">Ready</p>
+    <h2 id="editorTitle">Call sheet</h2>
+    <dl id="facts" class="facts"></dl>
+    <button type="button" id="outlookBtn" class="primary">Open in Outlook</button>
+    <p class="hint">Opens a new email with the call sheet attached. Add who it goes to in Outlook.</p>
+    <div class="twin"><button type="button" id="downloadBtn" class="chip wide">Download Word</button><button type="button" id="printBtn" class="chip wide">Print / PDF</button></div>
+    <p id="exportMsg" class="export-msg" role="status"></p>
+    <details id="adjust" class="adjust"><summary>Adjust details <span id="draftState" class="draft-state"></span></summary>
+    <form id="editor" class="editor" autocomplete="off">
+      <p id="wbNotice" class="notice" hidden></p>
+      <fieldset><legend>Shoot</legend><div class="grid">
+        <label class="wide"><span>Shoot title<span class="src"></span></span><input data-f="shootTitle"></label>
+        <label><span>Job number<span class="src"></span></span><input data-f="jobNumber"></label>
+        <label><span>Studio<span class="src"></span></span><input data-f="studio"></label>
+        <label class="wide"><span>Location<span class="src"></span></span><input data-f="location"></label>
+        <label class="wide"><span>Producer contact<span class="src"></span></span><input data-f="producerContact"></label>
+      </div></fieldset>
+      <fieldset><legend>Call times</legend><div class="grid">
+        <label><span>Crew<span class="src"></span></span><input data-f="callCrew"></label><label><span>Talent<span class="src"></span></span><input data-f="callTalent"></label><label><span>Client<span class="src"></span></span><input data-f="callClient"></label>
+      </div></fieldset>
+      <fieldset class="list"><legend>Crew</legend><div id="list-crew"></div><button type="button" class="add" data-add="crew">+ Add crew</button></fieldset>
+      <fieldset class="list"><legend>Talent</legend><div id="list-talent"></div><button type="button" class="add" data-add="talent">+ Add talent</button></fieldset>
+      <fieldset class="list"><legend>Client</legend><label class="wide"><span>Heading<span class="src"></span></span><input data-f="clientHeading"></label><div id="list-client"></div><button type="button" class="add" data-add="client">+ Add client contact</button></fieldset>
+      <fieldset class="list"><legend>Schedule</legend><div id="list-schedule"></div><button type="button" class="add" data-add="schedule">+ Add row</button></fieldset>
+      <fieldset><legend>Notes</legend><div class="grid">
+        <label><span>Lunch for<span class="src"></span></span><select data-f="cateringFor"><option value="all">All</option><option value="talent">Talent</option><option value="crew">Crew</option><option value="none">No lunch provided</option></select></label>
+        <label><span>Lunch time<span class="src"></span></span><input data-f="lunchTime"></label>
+        <label class="wide"><span>Nearest police station<span class="src"></span></span><input data-f="police"></label>
+      </div></fieldset>
+      <button type="button" id="resetBtn" class="chip">Reset to WorkBook</button>
+    </form></details>
+  </aside>
+  <section class="preview-wrap" aria-label="Call sheet preview"><p class="kicker">Preview <span id="leftCount" class="hl-key"></span></p><article id="preview" class="sheet"></article></section>
+</section>
+</main></div>
+<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+<script type="module" src="app.js?v=4"></script>
+</body></html>
