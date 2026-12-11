@@ -119,3 +119,20 @@ label.wide{grid-column:1/-1}
 .hint{margin:8px 4px 12px;font-size:13px;color:var(--muted,#6b6a66);line-height:1.4}
 .link{display:flex;align-items:center;justify-content:center;text-decoration:none;color:inherit;margin-bottom:10px}
 .twin{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+/* Click-to-edit sheet */
+.sheet .ed{border-radius:3px;outline:1px dashed transparent;outline-offset:1px;cursor:text;transition:outline-color .15s,background-color .15s;min-width:1ch;white-space:pre-wrap}
+.sheet .ed:hover{outline-color:#ff5a2c;background:rgba(255,90,44,.06)}
+.sheet .ed:focus{outline:2px solid #ff5a2c;background:#fffbe0}
+.sheet .ed.empty{background:#ff0;color:#000;padding:0 2px}
+.sheet .ed.empty::before{content:attr(data-ph);color:#000;pointer-events:none}
+.sheet .ed.empty:focus::before{color:rgba(0,0,0,.45)}
+.sheet td{position:relative}
+.sheet .row-x{position:absolute;top:50%;right:-30px;transform:translateY(-50%);width:22px;height:22px;border-radius:50%;border:0;background:#171714;color:#fff;font-size:14px;line-height:22px;padding:0;cursor:pointer;opacity:0;transition:opacity .15s}
+.sheet tr:hover .row-x,.sheet .row-x:focus-visible{opacity:1}
+.sheet .row-add{display:inline-block;margin:6px 0 4px;border:1px dashed rgba(23,23,20,.3);background:transparent;border-radius:999px;padding:3px 12px;font:inherit;font-size:12px;color:#5f5e57;cursor:pointer;opacity:.55;transition:opacity .15s}
+.sheet .row-add:hover,.sheet .row-add:focus-visible{opacity:1;border-color:#ff5a2c;color:#171714}
+@media (hover:none){.sheet .row-x{opacity:1;right:-26px}.sheet .row-add{opacity:1}}
+@media print{.sheet .row-x,.sheet .row-add{display:none!important}.sheet .ed{outline:none!important;background:none!important}.sheet .ed.empty::before{content:''}}
+.preview-wrap .kicker .tip{font-weight:400;color:var(--muted);margin-left:6px}
+.sheet .ed.empty.opt{display:none;background:none;color:#8a8984;font-style:italic}
+.sheet tr:focus-within .ed.empty.opt{display:inline-block}

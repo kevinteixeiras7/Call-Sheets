@@ -288,42 +288,63 @@ function renderEditor() {
   renderPreview();
 }
 
-const hl = (v, ph) => String(v ?? '').trim() ? esc(v).replace(/\n/g, '<br>') : `<mark>${esc(ph)}</mark>`;
+// Every value that goes into the Word file is editable in place on the sheet.
+const ed = (path, v, ph, opt) => `<span class="ed${String(v ?? '').trim() ? '' : opt ? ' empty opt' : ' empty'}" contenteditable="plaintext-only" spellcheck="true" role="textbox" aria-label="${esc(ph)}" data-p="${path}" data-ph="${esc(ph)}">${esc(v ?? '')}</span>`;
+const rowX = (list, i) => `<button type="button" class="row-x" data-del="${list}" data-i="${i}" aria-label="Remove row" title="Remove row">×</button>`;
+const addBtn = (list, label) => `<button type="button" class="row-add" data-add="${list}">+ ${label}</button>`;
 function renderPreview() {
-  const d = exportData(state.sheet), f = d.fields, s = state.sheet.f;
-  const title = s.shootTitle?.trim() ? esc(s.shootTitle) + (s.jobNumber?.trim() ? ' – ' + esc(s.jobNumber) : ' – <mark>JOB NUMBER</mark>') : '<mark>SHOOT BRIEF/TITLE – JOB NUMBER</mark>';
-  const rows = (list, ph) => (list.length ? list : [{}]).map(r => `<tr><td>${hl(r.label, ph[0])}</td><td>${hl(r.name, ph[1])}${ph[2] && (r.detail || !list.length) ? `<span class="detail">${hl(r.detail, ph[2])}</span>` : ''}</td></tr>`).join('');
-  const talent = (d.talent.length ? d.talent : [{}]).map(r => r.name && !r.label && !r.detail ? `<tr><td></td><td>${esc(r.name)}</td></tr>` : `<tr><td>${hl(r.label, 'Agency c/o Seventy7/client')}<span class="detail">${hl(r.detail, 'Contact details')}</span></td><td>${hl(r.name, 'Model name')}</td></tr>`).join('');
+  const s = state.sheet, f = s.f;
+  const d = exportData(s);
+  const cell = (list, i, k, ph, opt) => ed(`${list}.${i}.${k}`, s[list][i][k], ph, opt);
+  const crew = s.crew.map((r, i) => `<tr><td>${cell('crew', i, 'label', 'Role')}</td><td>${cell('crew', i, 'name', 'Name')}<span class="detail">${cell('crew', i, 'detail', 'Add phone / email', true)}</span>${rowX('crew', i)}</td></tr>`).join('');
+  const talent = s.talent.map((r, i) => `<tr><td>${cell('talent', i, 'label', 'Agency c/o Seventy7/client', r.name === 'No talent booked')}<span class="detail">${cell('talent', i, 'detail', 'Add contact details', true)}</span></td><td>${cell('talent', i, 'name', 'Model name')}${rowX('talent', i)}</td></tr>`).join('');
+  const client = s.client.map((r, i) => `<tr><td>${cell('client', i, 'label', 'Job Title')}</td><td>${cell('client', i, 'name', 'Name')}<span class="detail">${cell('client', i, 'detail', 'Add contact details', true)}</span>${rowX('client', i)}</td></tr>`).join('');
+  const sched = s.schedule.map((r, i) => `<tr><td>${cell('schedule', i, 'time', 'Time')}</td><td>${cell('schedule', i, 'activity', 'Activity')}${rowX('schedule', i)}</td></tr>`).join('');
+  const lunch = f.cateringFor === 'none' ? esc(d.fields.catering) : `${esc(d.fields.catering.replace(/ at .*$/, ' at '))}${ed('f.lunchTime', f.lunchTime, '1pm')}.`;
   $('preview').innerHTML = `
   <div class="head"><img src="${esc(window.CALL_SHEET_LOGO || 'assets/call-sheet-logo.png')}" alt="Seventy7"><span>CALL SHEET</span></div>
-  <p class="title">${title}</p>
-  <div class="kv"><span>Date</span><span>${hl(f.date, 'Date')}</span><span>Location</span><span>${hl(f.location, 'Address')}</span><span>Studio</span><span>${hl(f.studio, 'Studio, set')}</span><span>Contact</span><span>${s.producerContact?.trim() ? esc(s.producerContact) : '<mark>Producer cell or Teams phone</mark>'}; ${esc(SETTINGS.productionEmail)}</span></div>
+  <p class="title">${ed('f.shootTitle', f.shootTitle, 'SHOOT BRIEF/TITLE')} – ${ed('f.jobNumber', f.jobNumber, 'JOB NUMBER')}</p>
+  <div class="kv"><span>Date</span><span>${esc(d.fields.date)}</span><span>Location</span><span>${ed('f.location', f.location, 'Address')}</span><span>Studio</span><span>${ed('f.studio', f.studio, 'Studio, set')}</span><span>Contact</span><span>${ed('f.producerContact', f.producerContact, 'Producer cell or Teams phone')}; ${esc(SETTINGS.productionEmail)}</span></div>
   <hr><h3>Call times:</h3>
-  <div class="kv"><span>Crew</span><span>${hl(f.callCrew, '9.00 am')}</span><span>Talent</span><span>${hl(f.callTalent, '9.00 am')}</span><span>Client</span><span>${hl(f.callClient, '9.00 am')}</span></div>
+  <div class="kv"><span>Crew</span><span>${ed('f.callCrew', f.callCrew, '9.00 am')}</span><span>Talent</span><span>${ed('f.callTalent', f.callTalent, '9.00 am')}</span><span>Client</span><span>${ed('f.callClient', f.callClient, '9.00 am')}</span></div>
   <p class="red">Everyone attending must sign in at the studio on arrival and sign out on departure.</p>
   <p class="it">This is a fire safety measure and must be adhered to, please sign in as a visitor for your producer or account manager.</p>
-  <hr><h3>Crew:</h3><table>${rows(d.crew, ['Role', 'Name', 'Phone number / email'])}</table>
-  <h3>Talent:</h3><table>${talent}</table>
+  <hr><h3>Crew:</h3><table>${crew}</table>${addBtn('crew', 'Add crew')}
+  <h3>Talent:</h3><table>${talent}</table>${addBtn('talent', 'Add talent')}
   <p class="it">n.b. All models please come with seamless nude underwear and tidy nails (hands and toes).</p>
-  <h3>${hl(f.clientHeading, 'CLIENT NAME:')}</h3><table>${rows(d.client, ['Job Title', 'Name', ''])}</table>
+  <h3>${ed('f.clientHeading', f.clientHeading, 'CLIENT NAME:')}</h3><table>${client}</table>${addBtn('client', 'Add client contact')}
   <h3>Point of contact:</h3><p class="redb">For any questions or issues on set please speak to your Producer.</p><p class="redb">For any equipment support, please speak to your Producer or the Studio Assistant.</p>
-  <hr><h3>Shoot day schedule</h3><table>${(d.schedule.length ? d.schedule : [{}]).map(r => `<tr><td>${hl(r.time, 'Time')}</td><td>${hl(r.activity, 'Activity')}</td></tr>`).join('')}</table>
+  <hr><h3>Shoot day schedule</h3><table>${sched}</table>${addBtn('schedule', 'Add schedule row')}
   <hr><h3>Shoot notes</h3>
-  <div class="kv wide"><span>Catering</span><span>${esc(f.catering)}</span><span>Wrap</span><span>Shooting finished between 5-5.15pm to allow time for processing and packing up.</span>
+  <div class="kv wide"><span>Catering</span><span>${lunch}</span><span>Wrap</span><span>Shooting finished between 5-5.15pm to allow time for processing and packing up.</span>
   <span>BTS + content</span><span>No behind-the-scenes, social or other content with any product or aspects of the shoot creative to be shared until the project is live. Please check with your producer or client contact for dates, or if you want to check whether any shots are safe to share.</span>
-  <span>Health and Safety</span><span>Please report any accidents to the producer immediately.<br>If any hazardous situation is identified, please report this to the producer immediately and call a stop to any work that endangers the safety of yourself or others until it is resolved.<ul><li>Nearest Hospital: Chelsea and Westminster Hospital</li><li>Nearest Police: ${hl(f.police, 'Add in settings')}</li><li>Non-emergency healthline: 111</li></ul>Any electrical equipment brought on set needs to be safety tagged and tested.</span></div>
+  <span>Health and Safety</span><span>Please report any accidents to the producer immediately.<br>If any hazardous situation is identified, please report this to the producer immediately and call a stop to any work that endangers the safety of yourself or others until it is resolved.<ul><li>Nearest Hospital: Chelsea and Westminster Hospital</li><li>Nearest Police: ${ed('f.police', f.police, 'Nearest police station')}</li><li>Non-emergency healthline: 111</li></ul>Any electrical equipment brought on set needs to be safety tagged and tested.</span></div>
   <hr><h3>Location</h3>
   <p><b>Public Transport:</b><br>We are based on Peterborough Road, a 15-minute walk from the District Line at Parsons Green Station or the overground at Imperial Wharf station, and a 10-minute walk from Southwestern Railway at Wandsworth Town Station.</p>
   <img class="map" src="${window.CALL_SHEET_MAP_STUDIO || 'assets/map-studio.jpg'}" alt="Map showing the Seventy7 studio on Peterborough Road, near Hurlingham Park and the river">
   <p><b>Driving</b><br>Please note, the area is part of a ‘Clean Air Neighbourhood,’ if driving to the studios please refer to the map below. If you pass through the cameras shown you will receive a fine.<br>More information available here: <a href="https://www.lbhf.gov.uk/transport-and-roads/clean-air-neighbourhoods/south-fulham-clean-air-neighbourhood-project" target="_blank" rel="noopener">lbhf.gov.uk South Fulham Clean Air Neighbourhood</a></p>
   <img class="map" src="${window.CALL_SHEET_MAP_CLEAN_AIR || 'assets/map-clean-air.jpg'}" alt="South Fulham Clean Air Neighbourhood map showing entry points and traffic cameras">
-  <p><b>Parking:</b><br>Secure off-street parking is available on site for £20 per day.<br>If you have booked parking client service will share directions with you.</p>
-  <hr><h3>Location</h3><div class="kv wide"><span>Public transport</span><span>Peterborough Road, a 15-minute walk from Parsons Green (District Line) or Imperial Wharf (Overground), 10 minutes from Wandsworth Town. Maps are included in the Word file.</span><span>Driving</span><span>Clean Air Neighbourhood: follow the camera map in the Word file to avoid a fine.</span><span>Parking</span><span>Secure off-street parking on site, £20 per day. Client services share directions if you have booked.</span></div>`;
-  const left = $('preview').querySelectorAll('mark').length;
+  <p><b>Parking:</b><br>Secure off-street parking is available on site for £20 per day.<br>If you have booked parking client service will share directions with you.</p>`;
+  updateCounts();
+}
+function updateCounts() {
+  const left = $('preview').querySelectorAll('.ed.empty:not(.opt)').length;
   $('leftCount').textContent = left ? `${left} ${left === 1 ? 'item' : 'items'} still to fill` : 'Everything is filled';
   $('leftCount').classList.toggle('ok', !left);
   $('readyState').textContent = left ? `Nearly ready: ${left} to fill` : 'Ready to send';
-  if (state.sheet) { $('facts').innerHTML = factsHtml(state.sheet); }
+  if (state.sheet) $('facts').innerHTML = factsHtml(state.sheet);
+}
+// Keep the side form in step with edits made on the sheet, without redrawing the sheet.
+function syncForm(path, value) {
+  const [a, b, c] = path.split('.');
+  const el = a === 'f' ? document.querySelector(`#editor [data-f="${b}"]`) : document.querySelector(`#editor [data-list="${a}"][data-i="${b}"][data-k="${c}"]`);
+  if (el && el.value !== value) el.value = value;
+  if (a === 'f') { const lab = el?.closest('label')?.querySelector('.src'); if (lab) lab.textContent = ''; }
+}
+function setPath(path, value) {
+  const s = state.sheet, [a, b, c] = path.split('.');
+  if (a === 'f') { s.f[b] = value; if (s.src) delete s.src[b]; }
+  else if (s[a]?.[+b]) s[a][+b][c] = value;
 }
 
 /* ---------- Drafts: saved to the server, with a local copy ---------- */
@@ -338,6 +359,7 @@ function writeDraft() {
     .then(() => { $('draftState').textContent = 'Draft saved'; })
     .catch(() => { $('draftState').textContent = 'Saved in this browser only, the server could not be reached'; });
 }
+function writeDraftSoon() { if (state.dirty) { clearTimeout(state.saveTimer); writeDraft(); } }
 function saveDraft() { state.dirty = true; clearTimeout(state.saveTimer); state.saveTimer = setTimeout(writeDraft, 800); }
 async function loadDraft(key) {
   let local = null; try { local = JSON.parse(localStorage.getItem(LOCAL_KEY(key)) || 'null'); } catch {}
@@ -444,6 +466,36 @@ function bind() {
       s.crew = [...fresh.crew.map(r => { const old = s.crew.find(o => o.label === r.label); return { ...r, detail: r.detail || old?.detail || '' }; }), ...extra];
       for (const k of ['studio', 'location', 'producerContact', 'callCrew', 'callTalent', 'callClient']) s.f[k] = fresh.f[k];
       s.wbSnapshot = fresh.wbSnapshot; renderEditor(); saveDraft();
+    }
+  });
+  const pv = $('preview');
+  pv.addEventListener('input', e => {
+    const el = e.target.closest('.ed'); if (!el || !state.sheet) return;
+    let v = el.textContent.replace(/\u00a0/g, ' ').replace(/\n$/, '');
+    if (!v.trim()) { v = ''; if (el.innerHTML) el.innerHTML = ''; }
+    setPath(el.dataset.p, v);
+    el.classList.toggle('empty', !v); if (v) el.classList.remove('opt'); else if (/\.detail$/.test(el.dataset.p)) el.classList.add('opt');
+    syncForm(el.dataset.p, v); updateCounts(); saveDraft();
+  });
+  pv.addEventListener('keydown', e => {
+    const el = e.target.closest('.ed'); if (!el) return;
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); el.blur(); }
+    if (e.key === 'Escape') el.blur();
+  });
+  pv.addEventListener('paste', e => {
+    if (!e.target.closest('.ed')) return;
+    e.preventDefault();
+    document.execCommand('insertText', false, (e.clipboardData?.getData('text/plain') || '').replace(/\r/g, ''));
+  });
+  pv.addEventListener('focusout', e => { if (e.target.closest('.ed')) writeDraftSoon(); });
+  pv.addEventListener('click', e => {
+    const s = state.sheet; if (!s) return;
+    const del = e.target.closest('.row-x'), add = e.target.closest('.row-add');
+    if (del) { s[del.dataset.del].splice(+del.dataset.i, 1); renderEditor(); saveDraft(); }
+    if (add) {
+      const list = add.dataset.add; s[list].push(Object.fromEntries(LIST_FIELDS[list].map(([k]) => [k, ''])));
+      renderEditor(); saveDraft();
+      pv.querySelector(`.ed[data-p^="${list}.${s[list].length - 1}."]`)?.focus();
     }
   });
   $('resetBtn').onclick = () => {
