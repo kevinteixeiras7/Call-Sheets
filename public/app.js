@@ -435,13 +435,21 @@ async function toBase64(blob) {
 }
 // Opens a new Outlook email (the Mac's mail app) with the subject, message and a link to the call sheet.
 // The latest version of the sheet is uploaded behind that link, so re-sending after edits keeps the same link up to date.
-async function outlookDraft() {
+// Default: Outlook's own link (ms-outlook://emails/new) opens the Outlook app whatever the Mac's
+// default mail app is. useMailto = true falls back to the default mail app.
+// Outlook reads the body as HTML, so lines are joined with <br>.
+const htmlLines = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').split('\n').join('<br>');
+async function outlookDraft(useMailto) {
   writeDraft();
   const s = state.sheet, msg = $('exportMsg');
   let url;
   try { url = await shareLink(s.key); }
   catch (e) { msg.textContent = `The call sheet link could not be made${e?.message ? ': ' + e.message : '.'} Please try again.`; return; }
-  const a = Object.assign(document.createElement('a'), { href: `mailto:${recipients(s).map(encodeURIComponent).join(',')}?subject=${encodeURIComponent(mailSubject(s))}&body=${encodeURIComponent(mailBody(s, url))}` });
+  const to = recipients(s).map(encodeURIComponent).join(','), subject = encodeURIComponent(mailSubject(s)), text = mailBody(s, url);
+  const href = useMailto === true
+    ? `mailto:${to}?subject=${subject}&body=${encodeURIComponent(text)}`
+    : `ms-outlook://emails/new?to=${to.replace(/%40/g, '@')}&subject=${subject}&body=${encodeURIComponent(htmlLines(text))}`;
+  const a = Object.assign(document.createElement('a'), { href });
   document.body.append(a); a.click(); a.remove();
   if (DEMO || !state.api) { msg.textContent = 'Outlook is open with the email and a sample link. On the live site the link downloads this call sheet.'; return; }
   msg.textContent = 'Outlook is open. Putting the latest call sheet behind the link…';
@@ -534,7 +542,8 @@ function bind() {
     $('draftState').textContent = ''; renderEditor();
   };
   $('downloadBtn').onclick = download;
-  $('outlookBtn').onclick = outlookDraft;
+  $('outlookBtn').onclick = () => outlookDraft(false);
+  $('mailtoBtn').onclick = () => outlookDraft(true);
   if (window.claude) $('printBtn').hidden = true;
   $('printBtn').onclick = () => window.print();
   addEventListener('pagehide', writeDraft);
