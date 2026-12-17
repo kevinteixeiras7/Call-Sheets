@@ -263,6 +263,7 @@ async function openSheet() {
   $('exportMsg').textContent = '';
   $('work').hidden = false;
   renderEditor();
+  shareLink(state.sheet.key).catch(() => {});
 }
 
 function rowHtml(list, r, i) {
@@ -397,24 +398,39 @@ async function download() {
 
 /* ---------- Outlook ---------- */
 const mailSubject = s => `Call sheet: ${s.f.shootTitle} – JN ${s.f.jobNumber} – ${longDate(s.f.date, true)}`;
-function mailBody(s) {
+function mailBody(s, url) {
   const f = s.f, producer = (f.producerContact || '').trim();
-  return `Hi all,\n\nPlease find attached the call sheet for ${f.shootTitle} (JN ${f.jobNumber}) on ${longDate(f.date, true)}.\n\nCrew call: ${f.callCrew}\nStudio: ${f.studio || 'TBC'}\nLocation: ${f.location || 'TBC'}\n\nPlease sign in at the studio on arrival and sign out on departure.${producer ? `\n\nAny questions, please contact ${producer}.` : ''}\n\nThanks`;
+  return `Hi all,\n\nHere is the call sheet for ${f.shootTitle} (JN ${f.jobNumber}) on ${longDate(f.date, true)}:\n${url}\n\nCrew call: ${f.callCrew}\nStudio: ${f.studio || 'TBC'}\nLocation: ${f.location || 'TBC'}\n\nPlease sign in at the studio on arrival and sign out on departure.${producer ? `\n\nAny questions, please contact ${producer}.` : ''}\n\nThanks`;
 }
-// Same approach as the New Business app: a mailto link opens Outlook (the Mac's mail app) with the email filled in.
-// Browsers cannot attach files to a new email, so the Word call sheet downloads at the same moment, ready to drag in.
-function outlookDraft() {
+const DEMO_LINK = 'https://europe-west2-seventy7-daily-schedule-prod.cloudfunctions.net/callSheetApi/s/sample-link-only';
+// Each call sheet has one fixed download link. It is fetched when the sheet opens, so the button can open Outlook straight away.
+const shareLinks = {};
+function shareLink(key) {
+  if (DEMO || !state.api) return Promise.resolve(DEMO_LINK);
+  return shareLinks[key] ||= state.api(`/api/share?key=${encodeURIComponent(key)}`).then(r => r.url).catch(e => { delete shareLinks[key]; throw e; });
+}
+async function toBase64(blob) {
+  const bytes = new Uint8Array(await blob.arrayBuffer()); let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+// Opens a new Outlook email (the Mac's mail app) with the subject, message and a link to the call sheet.
+// The latest version of the sheet is uploaded behind that link, so re-sending after edits keeps the same link up to date.
+async function outlookDraft() {
   writeDraft();
   const s = state.sheet, msg = $('exportMsg');
-  const a = Object.assign(document.createElement('a'), { href: `mailto:?subject=${encodeURIComponent(mailSubject(s))}&body=${encodeURIComponent(mailBody(s))}` });
+  let url;
+  try { url = await shareLink(s.key); }
+  catch (e) { msg.textContent = `The call sheet link could not be made${e?.message ? ': ' + e.message : '.'} Please try again.`; return; }
+  const a = Object.assign(document.createElement('a'), { href: `mailto:?subject=${encodeURIComponent(mailSubject(s))}&body=${encodeURIComponent(mailBody(s, url))}` });
   document.body.append(a); a.click(); a.remove();
-  msg.textContent = 'Opening Outlook…';
-  (async () => {
-    try {
-      await saveFile(await buildCallSheetDocx(await template(), exportData(s)), fileName(s));
-      msg.textContent = 'Outlook is open with the email filled in. Drag the downloaded call sheet into it, add who it goes to and send.';
-    } catch (e) { msg.textContent = `The call sheet could not be built${e?.message ? ': ' + e.message : '.'}`; }
-  })();
+  if (DEMO || !state.api) { msg.textContent = 'Outlook is open with the email and a sample link. On the live site the link downloads this call sheet.'; return; }
+  msg.textContent = 'Outlook is open. Putting the latest call sheet behind the link…';
+  try {
+    const docx = await buildCallSheetDocx(await template(), exportData(s));
+    await state.api(`/api/share?key=${encodeURIComponent(s.key)}`, { method: 'PUT', body: { name: fileName(s), b64: await toBase64(docx) } });
+    msg.textContent = 'Ready. The link in the email downloads this call sheet. Add who it goes to and send.';
+  } catch (e) { msg.textContent = `Outlook is open, but the call sheet could not be uploaded${e?.message ? ': ' + e.message : '.'} Click Open in Outlook again before sending.`; }
 }
 
 /* ---------- Events ---------- */
