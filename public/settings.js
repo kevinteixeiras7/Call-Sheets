@@ -6,6 +6,7 @@ export const SETTINGS = {
   productionEmail: 'Production_ldn@seventy7group.com',
   defaultCall: '9.00 am', // used when WorkBook tasks have no start time
   lunchTime: '1pm',
+  wrapText: 'Shooting finished between 5-5.15pm to allow time for processing and packing up.',
   // Shoot day template. Times move with the crew call time (this list assumes a 9.00 am call).
   schedule: [
     ['8.30 am', 'Studio open'], ['9.00 am', 'Set up, model in HMU'], ['10.00 am', 'Test lighting + HMU'], ['10.15 am', 'Shoot'],

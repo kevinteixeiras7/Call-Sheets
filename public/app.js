@@ -1,6 +1,6 @@
 // Seventy7 Call Sheets: every call sheet field filled from WorkBook, Daily Schedule and studio settings.
 import { buildCallSheetDocx } from './docx.js?v=4';
-import { SETTINGS } from './settings.js?v=4';
+import { SETTINGS } from './settings.js?v=5';
 
 const FIREBASE = { apiKey: 'AIzaSyAivEc83DU9sy44qgeU40aLY_dO24WgGAA', authDomain: 'seventy7-daily-schedule-prod.firebaseapp.com', projectId: 'seventy7-daily-schedule-prod', appId: '1:167301960239:web:e4d6d6c46a221db3efacda' };
 const API_BASE = 'https://europe-west2-seventy7-daily-schedule-prod.cloudfunctions.net/callSheetApi';
@@ -63,8 +63,10 @@ async function connect() {
   const a = auth.getAuth(initializeApp(FIREBASE));
   state.api = async (path, opts = {}) => {
     if (!a.currentUser) throw Error('Please sign in again.');
-    const res = await fetch(API_BASE + path, { method: opts.method || 'GET', headers: { Authorization: `Bearer ${await a.currentUser.getIdToken()}`, ...(opts.body ? { 'Content-Type': 'application/json' } : {}) }, ...(opts.body ? { body: JSON.stringify(opts.body) } : {}), cache: 'no-store' });
-    const body = await res.json();
+    const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), opts.timeout || 90000);
+    const res = await fetch(API_BASE + path, { signal: ctrl.signal, method: opts.method || 'GET', headers: { Authorization: `Bearer ${await a.currentUser.getIdToken()}`, ...(opts.body ? { 'Content-Type': 'application/json' } : {}) }, ...(opts.body ? { body: JSON.stringify(opts.body) } : {}), cache: 'no-store' }).catch(e => { throw Error(e.name === 'AbortError' ? 'WorkBook is taking too long to answer. Press Refresh to try again.' : 'Call Sheets could not be reached. Check your connection and press Refresh.'); }).finally(() => clearTimeout(timer));
+    const body = await res.json().catch(() => ({}));
+    if (res.status === 403) { $('authMessage').textContent = (body.error || 'This account does not have access to Call Sheets.') + ' Sign in with your Seventy7 Google account.'; await auth.signOut(a); throw Error(body.error || 'No access'); }
     if (!res.ok) throw Error(body.error || 'The request failed.');
     return body;
   };
@@ -164,7 +166,7 @@ function fromJob(j, date) {
     callTalent: set('callTalent', call, j.callCrew ? 'wb' : 'set'),
     callClient: set('callClient', call, j.callCrew ? 'wb' : 'set'),
     clientHeading: set('clientHeading', j.client.toUpperCase() + ':', 'wb'),
-    cateringFor: talentPeople.length ? 'all' : 'crew', lunchTime: SETTINGS.lunchTime,
+    cateringFor: talentPeople.length ? 'all' : 'crew', lunchTime: SETTINGS.lunchTime, wrap: SETTINGS.wrapText,
     police: set('police', SETTINGS.nearestPolice, 'set')
   };
   return {
@@ -185,7 +187,8 @@ function exportData(s) {
       date: longDate(f.date), location: f.location, studio: f.studio,
       contact: [f.producerContact, SETTINGS.productionEmail].filter(x => x?.trim()).join('; '),
       callCrew: f.callCrew, callTalent: f.callTalent, callClient: f.callClient,
-      clientHeading: f.clientHeading, catering: cat ? `${cat}${f.lunchTime || SETTINGS.lunchTime}.` : 'No lunch provided. Please bring your own.',
+      clientHeading: f.clientHeading, catering: f.catering ?? (cat ? `${cat}${f.lunchTime || SETTINGS.lunchTime}.` : 'No lunch provided. Please bring your own.'),
+      wrap: f.wrap ?? SETTINGS.wrapText,
       police: f.police
     },
     crew: s.crew.filter(r => r.label || r.name),
@@ -259,6 +262,7 @@ async function openSheet() {
   const sh = shoot(state.jobId, state.date); if (!sh) return;
   const draft = await loadDraft(jobKey(sh));
   state.sheet = draft || fromJob(sh, sh.date);
+  state.sheet.f.wrap ??= SETTINGS.wrapText;
   $('draftState').textContent = draft ? `Edited ${new Date(draft.savedAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}` : '';
   $('exportMsg').textContent = '';
   $('work').hidden = false;
@@ -301,7 +305,7 @@ function renderPreview() {
   const talent = s.talent.map((r, i) => `<tr><td>${cell('talent', i, 'label', 'Agency c/o Seventy7/client', r.name === 'No talent booked')}<span class="detail">${cell('talent', i, 'detail', 'Add contact details', true)}</span></td><td>${cell('talent', i, 'name', 'Model name')}${rowX('talent', i)}</td></tr>`).join('');
   const client = s.client.map((r, i) => `<tr><td>${cell('client', i, 'label', 'Job Title')}</td><td>${cell('client', i, 'name', 'Name')}<span class="detail">${cell('client', i, 'detail', 'Add contact details', true)}</span>${rowX('client', i)}</td></tr>`).join('');
   const sched = s.schedule.map((r, i) => `<tr><td>${cell('schedule', i, 'time', 'Time')}</td><td>${cell('schedule', i, 'activity', 'Activity')}${rowX('schedule', i)}</td></tr>`).join('');
-  const lunch = f.cateringFor === 'none' ? esc(d.fields.catering) : `${esc(d.fields.catering.replace(/ at .*$/, ' at '))}${ed('f.lunchTime', f.lunchTime, '1pm')}.`;
+  const lunch = ed('f.catering', d.fields.catering, 'Lunch details');
   $('preview').innerHTML = `
   <div class="head"><img src="${esc(window.CALL_SHEET_LOGO || 'assets/call-sheet-logo.png')}" alt="Seventy7"><span>CALL SHEET</span></div>
   <p class="title">${ed('f.shootTitle', f.shootTitle, 'SHOOT BRIEF/TITLE')} – ${ed('f.jobNumber', f.jobNumber, 'JOB NUMBER')}</p>
@@ -317,7 +321,7 @@ function renderPreview() {
   <h3>Point of contact:</h3><p class="redb">For any questions or issues on set please speak to your Producer.</p><p class="redb">For any equipment support, please speak to your Producer or the Studio Assistant.</p>
   <hr><h3>Shoot day schedule</h3><table>${sched}</table>${addBtn('schedule', 'Add schedule row')}
   <hr><h3>Shoot notes</h3>
-  <div class="kv wide"><span>Catering</span><span>${lunch}</span><span>Wrap</span><span>Shooting finished between 5-5.15pm to allow time for processing and packing up.</span>
+  <div class="kv wide"><span>Catering</span><span>${lunch}</span><span>Wrap</span><span>${ed('f.wrap', d.fields.wrap, 'Wrap time and details')}</span>
   <span>BTS + content</span><span>No behind-the-scenes, social or other content with any product or aspects of the shoot creative to be shared until the project is live. Please check with your producer or client contact for dates, or if you want to check whether any shots are safe to share.</span>
   <span>Health and Safety</span><span>Please report any accidents to the producer immediately.<br>If any hazardous situation is identified, please report this to the producer immediately and call a stop to any work that endangers the safety of yourself or others until it is resolved.<ul><li>Nearest Hospital: Chelsea and Westminster Hospital</li><li>Nearest Police: ${ed('f.police', f.police, 'Nearest police station')}</li><li>Non-emergency healthline: 111</li></ul>Any electrical equipment brought on set needs to be safety tagged and tested.</span></div>
   <hr><h3>Location</h3>
@@ -374,7 +378,7 @@ let templateBytes = null;
 async function template() {
   if (templateBytes) return templateBytes;
   if (window.CALL_SHEET_TEMPLATE_B64) templateBytes = Uint8Array.from(atob(window.CALL_SHEET_TEMPLATE_B64), c => c.charCodeAt(0));
-  else { const r = await fetch('assets/call-sheet-template.docx?v=3'); if (!r.ok) throw Error('The call sheet template could not be loaded.'); templateBytes = await r.arrayBuffer(); }
+  else { const r = await fetch('assets/call-sheet-template.docx?v=4'); if (!r.ok) throw Error('The call sheet template could not be loaded.'); templateBytes = await r.arrayBuffer(); }
   return templateBytes;
 }
 async function saveFile(blob, name) {
@@ -470,7 +474,7 @@ function bind() {
   ed.addEventListener('submit', e => e.preventDefault());
   ed.addEventListener('input', e => {
     const t = e.target, s = state.sheet; if (!s) return;
-    if (t.dataset.f) { s.f[t.dataset.f] = t.value; if (s.src) delete s.src[t.dataset.f]; const lab = t.closest('label')?.querySelector('.src'); if (lab) lab.textContent = ''; }
+    if (t.dataset.f) { s.f[t.dataset.f] = t.value; if (t.dataset.f === 'cateringFor' || t.dataset.f === 'lunchTime') delete s.f.catering; if (s.src) delete s.src[t.dataset.f]; const lab = t.closest('label')?.querySelector('.src'); if (lab) lab.textContent = ''; }
     else if (t.dataset.list) { s[t.dataset.list][+t.dataset.i][t.dataset.k] = t.value; }
     else return;
     renderPreview(); saveDraft();
