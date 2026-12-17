@@ -132,6 +132,11 @@ sched = table_with('Studio open')
 row = [tr for tr in sched.findall('w:tr', NS) if 'Lunch' in ''.join(tr.xpath('.//w:t/text()', namespaces=NS))][0]
 make_repeat(sched, row, [['{{schedule.time}}'], ['{{schedule.activity}}']])
 
+# Wrap line becomes editable
+for t in doc.iter(q('t')):
+    if t.text and t.text.startswith('Shooting finished between'):
+        t.text = '{{wrap}}'
+
 xml = etree.tostring(doc, xml_declaration=True, encoding='UTF-8', standalone=True)
 with zipfile.ZipFile(SRC) as zin, zipfile.ZipFile(OUT, 'w', zipfile.ZIP_DEFLATED) as zout:
     for item in zin.infolist():
