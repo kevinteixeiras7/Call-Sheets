@@ -1,6 +1,6 @@
 // Seventy7 Call Sheets: every call sheet field filled from WorkBook, Daily Schedule and studio settings.
 import { buildCallSheetDocx } from './docx.js?v=4';
-import { SETTINGS } from './settings.js?v=5';
+import { SETTINGS } from './settings.js?v=6';
 
 const FIREBASE = { apiKey: 'AIzaSyAivEc83DU9sy44qgeU40aLY_dO24WgGAA', authDomain: 'seventy7-daily-schedule-prod.firebaseapp.com', projectId: 'seventy7-daily-schedule-prod', appId: '1:167301960239:web:e4d6d6c46a221db3efacda' };
 const API_BASE = 'https://europe-west2-seventy7-daily-schedule-prod.cloudfunctions.net/callSheetApi';
@@ -263,6 +263,7 @@ async function openSheet() {
   const draft = await loadDraft(jobKey(sh));
   state.sheet = draft || fromJob(sh, sh.date);
   state.sheet.f.wrap ??= SETTINGS.wrapText;
+  if (!state.sheet.f.police?.trim()) state.sheet.f.police = SETTINGS.nearestPolice;
   $('draftState').textContent = draft ? `Edited ${new Date(draft.savedAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}` : '';
   $('exportMsg').textContent = '';
   $('work').hidden = false;

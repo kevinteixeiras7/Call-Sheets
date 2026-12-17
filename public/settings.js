@@ -2,7 +2,7 @@
 export const SETTINGS = {
   // All shoots are at Unit 16.
   address: 'Seventy7, Unit 16 The Piper Building, Peterborough Road, London SW6 3EF',
-  nearestPolice: '', // e.g. the station name and address for the Health and Safety section
+  nearestPolice: 'Hammersmith Police Station', // editable on each sheet if a shoot is elsewhere
   productionEmail: 'Production_ldn@seventy7group.com',
   defaultCall: '9.00 am', // used when WorkBook tasks have no start time
   lunchTime: '1pm',
