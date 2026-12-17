@@ -8,6 +8,8 @@ import { freelancerEmails, addFreelancerEmails } from './freelancers.mjs';
 
 initializeApp({ databaseURL: 'https://seventy7-daily-schedule-prod-default-rtdb.europe-west1.firebasedatabase.app' });
 const OWNERS = new Set(['kevin.teixeira@seventy7group.com', 'kevinlester002@gmail.com']);
+// Any Seventy7 Google Workspace account can make call sheets (producers), plus the owners above.
+const allowed = email => OWNERS.has(email) || /^[^@\s]+@seventy7group\.com$/.test(email);
 // localhost:5178 is for trying live data on Kevin's Mac before the site is published.
 const ORIGINS = new Set(['https://kevinteixeiras7.github.io', 'http://localhost:5178']);
 const CACHE_MS = 10 * 60 * 1000;
@@ -39,7 +41,7 @@ export const callSheetApi = onRequest({ region: 'europe-west2', timeoutSeconds: 
     const token = req.get('Authorization')?.match(/^Bearer (.+)$/)?.[1];
     if (!token) return res.status(401).json({ error: 'Sign in to use Call Sheets.' });
     let user; try { user = await getAuth().verifyIdToken(token, true); } catch { return res.status(401).json({ error: 'Please sign in again.' }); }
-    if (!user.email_verified || user.firebase?.sign_in_provider !== 'google.com' || !OWNERS.has(user.email?.toLowerCase())) return res.status(403).json({ error: 'This account does not have access to Call Sheets.' });
+    if (!user.email_verified || user.firebase?.sign_in_provider !== 'google.com' || !allowed(String(user.email || '').toLowerCase())) return res.status(403).json({ error: 'This account does not have access to Call Sheets.' });
     if (req.method !== 'GET' && !ORIGINS.has(origin)) return res.status(403).json({ error: 'Request not supported.' });
     const db = getDatabase();
     const path = req.path, q = req.query || {};
