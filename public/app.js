@@ -399,8 +399,23 @@ async function download() {
 /* ---------- Outlook ---------- */
 const mailSubject = s => `Call sheet: ${s.f.shootTitle} – JN ${s.f.jobNumber} – ${longDate(s.f.date, true)}`;
 function mailBody(s, url) {
-  const f = s.f, producer = (f.producerContact || '').trim();
-  return `Hi all,\n\nHere is the call sheet for ${f.shootTitle} (JN ${f.jobNumber}) on ${longDate(f.date, true)}:\n${url}\n\nCrew call: ${f.callCrew}\nStudio: ${f.studio || 'TBC'}\nLocation: ${f.location || 'TBC'}\n\nPlease sign in at the studio on arrival and sign out on departure.${producer ? `\n\nAny questions, please contact ${producer}.` : ''}\n\nThanks`;
+  const f = s.f;
+  return `Hi all,\n\nHere is the call sheet for ${f.shootTitle} (JN ${f.jobNumber}) on ${longDate(f.date, true)}:\n${url}\n\nCrew call: ${f.callCrew}\nStudio: ${f.studio || 'TBC'}\nLocation: ${f.location || 'TBC'}\n\nPlease sign in at the studio on arrival and sign out on departure.\n\nThanks`;
+}
+// Everyone on the sheet who has an email, apart from the producer, who sends it: addresses typed on the sheet,
+// plus WorkBook (or freelancer sheet) emails for the people named on it.
+function recipients(s) {
+  const j = shoot(s.jobId, s.f.date);
+  const skip = new Set([SETTINGS.productionEmail, j?.producer?.email].filter(Boolean).map(e => e.toLowerCase()));
+  const found = [], seen = new Set();
+  const add = e => { const k = e.toLowerCase(); if (!seen.has(k) && !skip.has(k)) { seen.add(k); found.push(e); } };
+  const rows = [...s.crew.filter(r => !/^production$/i.test((r.label || '').trim())), ...s.talent, ...s.client];
+  (rows.flatMap(r => [r.name, r.detail]).join(' ').match(/[\w.+'-]+@[\w-]+(\.[\w-]+)+/g) || []).forEach(add);
+  if (j) {
+    const named = rows.map(r => (r.name || '').toLowerCase()).join(' | ');
+    [...(j.crew || []), j.clientServices, j.clientContact].forEach(p => { if (p?.email && p.name && named.includes(p.name.toLowerCase())) add(p.email); });
+  }
+  return found;
 }
 const DEMO_LINK = 'https://europe-west2-seventy7-daily-schedule-prod.cloudfunctions.net/callSheetApi/s/sample-link-only';
 // Each call sheet has one fixed download link. It is fetched when the sheet opens, so the button can open Outlook straight away.
@@ -422,14 +437,14 @@ async function outlookDraft() {
   let url;
   try { url = await shareLink(s.key); }
   catch (e) { msg.textContent = `The call sheet link could not be made${e?.message ? ': ' + e.message : '.'} Please try again.`; return; }
-  const a = Object.assign(document.createElement('a'), { href: `mailto:?subject=${encodeURIComponent(mailSubject(s))}&body=${encodeURIComponent(mailBody(s, url))}` });
+  const a = Object.assign(document.createElement('a'), { href: `mailto:${recipients(s).map(encodeURIComponent).join(',')}?subject=${encodeURIComponent(mailSubject(s))}&body=${encodeURIComponent(mailBody(s, url))}` });
   document.body.append(a); a.click(); a.remove();
   if (DEMO || !state.api) { msg.textContent = 'Outlook is open with the email and a sample link. On the live site the link downloads this call sheet.'; return; }
   msg.textContent = 'Outlook is open. Putting the latest call sheet behind the link…';
   try {
     const docx = await buildCallSheetDocx(await template(), exportData(s));
     await state.api(`/api/share?key=${encodeURIComponent(s.key)}`, { method: 'PUT', body: { name: fileName(s), b64: await toBase64(docx) } });
-    msg.textContent = 'Ready. The link in the email downloads this call sheet. Add who it goes to and send.';
+    msg.textContent = 'Ready. The link in the email downloads this call sheet. Check the recipients and send.';
   } catch (e) { msg.textContent = `Outlook is open, but the call sheet could not be uploaded${e?.message ? ': ' + e.message : '.'} Click Open in Outlook again before sending.`; }
 }
 
