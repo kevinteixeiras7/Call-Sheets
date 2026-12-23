@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { scheduledJobs, placementFor, clockOf, taskRole } from '../functions/workbook.mjs';
+import { scheduledJobs, placementFor, clockOf, taskRole, daysAhead } from '../functions/workbook.mjs';
 
 const date = '2026-12-18';
 function fakeWorkBook() {
@@ -53,4 +53,11 @@ test('helpers', () => {
   assert.equal(clockOf('2026-12-18T00:00:00', '2026-12-18'), null);
   assert.equal(taskRole('Talent - Model booking'), 'talent');
   assert.equal(taskRole('Model - Hair and Makeup'), 'hmu');
+});
+
+test('the list looks two weeks ahead until 28 December 2026, then one week', () => {
+  assert.equal(daysAhead('2026-12-23'), 14);
+  assert.equal(daysAhead('2026-12-27'), 14);
+  assert.equal(daysAhead('2026-12-28'), 7);
+  assert.equal(daysAhead('2027-01-04'), 7);
 });
