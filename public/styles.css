@@ -86,34 +86,46 @@ label.wide{grid-column:1/-1}
 .add{border:1px dashed var(--line);border-radius:12px;background:none;min-height:44px;padding:0 14px;font-weight:600;font-size:13px}
 .hl-key{display:inline-block;margin-left:8px;background:var(--yellow);color:var(--ink);padding:2px 8px;border-radius:999px;font-weight:600}
 .hl-key.ok{background:var(--green)}
-/* the printed sheet, modelled on the Word template */
-.sheet{background:#fff;color:#000;box-shadow:var(--shadow);border-radius:10px;padding:clamp(18px,3.5vw,48px);font:13px/1.35 Calibri,Carlito,"Helvetica Neue",Arial,sans-serif}
-.sheet .head{display:flex;justify-content:space-between;align-items:flex-end;margin-bottom:14px}
-.sheet .head img{width:150px;height:auto}.sheet .head span{font-size:18px}
-.sheet .title{color:#e00;font-size:19px;margin:6px 0 10px;text-transform:uppercase}
-.sheet img.map{display:block;width:100%;max-width:520px;height:auto;margin:10px 0 14px;border:1px solid #ddd}
-.sheet a{color:inherit}
-@media print{.sheet img.map{break-inside:avoid}}
-.sheet h3{font-size:13px;margin:14px 0 4px;font-weight:700;text-transform:uppercase}
-.sheet .kv{display:grid;grid-template-columns:90px minmax(0,1fr);gap:1px 10px;padding-left:4px}
+/* the printed sheet, modelled on the Word template (S7 Call Sheet LDN, December 2026) */
+.sheet{background:#fff;color:#000;box-shadow:var(--shadow);border-radius:10px;padding:clamp(16px,2.6vw,34px) clamp(18px,5.4vw,72px) clamp(18px,3vw,40px);font:300 12.5px/1.5 Poppins,"Helvetica Neue",Arial,sans-serif}
+.sheet b,.sheet h2,.sheet h3{font-family:Poppins,"Helvetica Neue",Arial,sans-serif;font-weight:600}
+.sheet p{margin:0}
+.sheet sup{font-size:.65em;line-height:0}
+.sheet .head{display:flex;justify-content:space-between;align-items:center;gap:16px;min-height:78px;margin:0 clamp(-36px,-2.7vw,0px) 14px}
+.sheet .head>img{width:19.7%;height:auto}
+.sheet .logo-slot{flex:none;border:0;background:none;padding:0;border-radius:4px;outline-offset:8px}
+.sheet .logo-slot img{display:block;width:100%;height:auto}
+.sheet .logo-slot:hover{outline:1px dashed #ff5a2c}
+.sheet .logo-slot.empty{font:inherit;background:#ff0;color:#000;padding:10px 18px;border-radius:0}
+.sheet .name{font-size:24px;line-height:1.3}
+.sheet .title{font-size:24px;line-height:1.3;margin:0 0 12px;overflow-wrap:anywhere}
+.sheet img.map{display:block;width:100%;max-width:360px;height:auto;margin:12px 0 18px}
+.sheet a{color:#e73d17;overflow-wrap:anywhere}
+.sheet h3{font-size:12.5px;line-height:1.5;margin:14px 0 2px;text-transform:uppercase}
+.sheet .kv{display:grid;grid-template-columns:90px minmax(0,1fr);gap:0 10px;padding-left:7px}
 .sheet .kv.wide{grid-template-columns:130px minmax(0,1fr)}
-.sheet .red{color:#e00;font-style:italic;font-weight:700;margin:8px 0 0}
-.sheet .it{font-style:italic;margin:2px 0 0}
-.sheet .redb{color:#e00;font-weight:700;margin:2px 0}
-.sheet hr{border:0;border-top:1.5px solid #000;margin:12px 0}
-.sheet table{width:100%;border-collapse:collapse}
-.sheet td{border:1px solid #000;padding:2px 5px;vertical-align:top}
-.sheet td:first-child{width:38%}
-.sheet .detail{font-style:italic;display:block}
-.sheet mark{background:#ff0;color:#000;padding:0 2px}
-.sheet ul{margin:2px 0 2px 18px;padding:0}
+.sheet .red{color:#e73d17;margin-top:10px}
+.sheet .redb{color:#e73d17}
+.sheet hr{border:0;border-top:2px solid #000;margin:14px 0}
+.sheet table{width:94%;border-collapse:collapse}
+.sheet td{border:1px solid #000;padding:1px 7px;vertical-align:top}
+.sheet td:first-child{width:33%}
+.sheet .times td:first-child{width:17%}
+.sheet .detail{display:block}
+.sheet ul{margin:2px 0 2px 34px;padding:0}
+.sheet footer{margin:36px clamp(-36px,-2.7vw,0px) 0;font-size:10px;line-height:1.55}
+.sheet footer p{margin-bottom:9px}
+@media(max-width:560px){.sheet .kv{grid-template-columns:64px minmax(0,1fr);padding-left:0}.sheet .kv.wide{grid-template-columns:86px minmax(0,1fr)}.sheet .kv>span{overflow-wrap:anywhere}}
+/* Print breaks where the Word version does: people, then the day, then how to get there. */
+@page{size:A4;margin:12mm 18mm}
+@media print{.sheet hr.page{break-before:page;border:0;margin:0}.sheet tr,.sheet img.map,.sheet footer{break-inside:avoid}.sheet .logo-slot.empty{display:none}.sheet .head,.sheet footer{margin-left:0;margin-right:0}.sheet .head{min-height:0;margin-bottom:8mm}.sheet h3{font-size:9pt}.sheet img.map{max-width:300px}}
 .auth-gate{min-height:100vh;display:grid;place-items:center;text-align:center;padding:24px}
 .auth-card{border-radius:32px;padding:40px 48px}
 .auth-gate h1{margin:16px 0 4px;font-size:44px}
 .auth-gate .product-mark{margin:auto}
 .auth-gate button{margin-top:18px;min-height:52px;border-radius:999px;border:0;background:var(--ink);color:#fff;padding:0 28px;font-weight:700}
 .auth-gate p{color:var(--muted)}
-@media print{body{background:#fff}.glow,.topbar,.hero,.summary,.preview-wrap>.kicker{display:none!important}main{padding:0}.result{display:block}.sheet{box-shadow:none;padding:0;font-size:11pt}.sheet mark{background:none}}
+@media print{body{background:#fff}.glow,.topbar,.hero,.summary,.preview-wrap>.kicker{display:none!important}main{padding:0}.result{display:block}.sheet{box-shadow:none;padding:0;font-size:9pt}.sheet mark{background:none}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 @supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){.glass,.menu{background:rgba(255,255,255,.92)}}
 .hint{margin:8px 4px 12px;font-size:13px;color:var(--muted,#6b6a66);line-height:1.4}

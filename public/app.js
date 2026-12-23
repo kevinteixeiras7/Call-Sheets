@@ -1,6 +1,7 @@
 // Seventy7 Call Sheets: every call sheet field filled from WorkBook, Daily Schedule and studio settings.
-import { buildCallSheetDocx } from './docx.js?v=4';
-import { SETTINGS } from './settings.js?v=6';
+import { buildCallSheetDocx, logoSize } from './docx.js?v=5';
+import { SETTINGS } from './settings.js?v=7';
+import { logoFor, clientName } from './logos.js?v=1';
 
 const FIREBASE = { apiKey: 'AIzaSyAivEc83DU9sy44qgeU40aLY_dO24WgGAA', authDomain: 'seventy7-daily-schedule-prod.firebaseapp.com', projectId: 'seventy7-daily-schedule-prod', appId: '1:167301960239:web:e4d6d6c46a221db3efacda' };
 const API_BASE = 'https://europe-west2-seventy7-daily-schedule-prod.cloudfunctions.net/callSheetApi';
@@ -27,9 +28,14 @@ const shiftDay = (d, n) => { const x = new Date(d + 'T12:00:00Z'); x.setUTCDate(
 const ordinal = n => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
 function longDate(d, withDay) {
   if (!d) return '';
-  const x = new Date(d + 'T12:00:00Z');
-  const day = withDay ? x.toLocaleString('en-GB', { weekday: 'long', timeZone: 'UTC' }) + ' ' : '';
-  return `${day}${ordinal(x.getUTCDate())} ${x.toLocaleString('en-GB', { month: 'long', timeZone: 'UTC' })} ${x.getUTCFullYear()}`;
+  const p = dateParts(d);
+  const day = withDay ? new Date(d + 'T12:00:00Z').toLocaleString('en-GB', { weekday: 'long', timeZone: 'UTC' }) + ' ' : '';
+  return `${day}${p.day}${p.ordinal} ${p.monthYear}`;
+}
+function dateParts(d) {
+  if (!d) return { day: '', ordinal: '', monthYear: '' };
+  const x = new Date(d + 'T12:00:00Z'), n = x.getUTCDate();
+  return { day: String(n), ordinal: ordinal(n).slice(String(n).length), monthYear: `${x.toLocaleString('en-GB', { month: 'long', timeZone: 'UTC' })} ${x.getUTCFullYear()}` };
 }
 const toMin = c => { const m = String(c).match(/^(\d{1,2})[.:](\d{2})\s*(am|pm)$/i); return m ? ((+m[1] % 12) + (m[3].toLowerCase() === 'pm' ? 12 : 0)) * 60 + +m[2] : null; };
 const fromMin = n => { const h = Math.floor(n / 60) % 24, m = n % 60; return `${h % 12 || 12}.${String(m).padStart(2, '0')} ${h < 12 ? 'am' : 'pm'}`; };
@@ -39,6 +45,8 @@ const studioLabel = room => {
   m = room.match(/^STUDIO (\d+)$/); if (m) return `Studio ${m[1]}`;
   return room;
 };
+// The sheet already says "Studio" beside it, so the template writes just "6 Set 2".
+const sheetStudio = label => String(label || '').replace(/^Studio (\d+)(?:, Set (\d+))?$/, (_, n, set) => set ? `${n} Set ${set}` : n);
 const contactLine = p => [p?.phone, p?.email].filter(Boolean).join(' / ');
 const rotaText = a => (!a?.am && !a?.pm) ? '' : (a.am && a.pm && a.am === a.pm) ? a.am : [a.am && `AM: ${a.am}`, a.pm && `PM: ${a.pm}`].filter(Boolean).join(' · ');
 
@@ -160,12 +168,13 @@ function fromJob(j, date) {
     jobNumber: set('jobNumber', String(j.jobId), 'wb'),
     date: set('date', date, 'wb'),
     location: set('location', SETTINGS.address, 'set'),
-    studio: set('studio', studioLabel(j.room), 'ds'),
+    studio: set('studio', sheetStudio(studioLabel(j.room)), 'ds'),
     producerContact: set('producerContact', producer, 'wb'),
     callCrew: set('callCrew', call, j.callCrew ? 'wb' : 'set'),
     callTalent: set('callTalent', call, j.callCrew ? 'wb' : 'set'),
     callClient: set('callClient', call, j.callCrew ? 'wb' : 'set'),
-    clientHeading: set('clientHeading', j.client.toUpperCase() + ':', 'wb'),
+    callClientLabel: 'Client',
+    clientHeading: set('clientHeading', clientName(j.client).toUpperCase() + ':', 'wb'),
     cateringFor: talentPeople.length ? 'all' : 'crew', lunchTime: SETTINGS.lunchTime, wrap: SETTINGS.wrapText,
     police: set('police', SETTINGS.nearestPolice, 'set')
   };
@@ -179,14 +188,14 @@ function fromJob(j, date) {
 const snapshot = j => JSON.stringify({ crew: j.crew.map(c => c.role + c.name), room: j.room, producer: j.producer?.name, cs: j.clientServices?.name, a: j.assistants });
 
 function exportData(s) {
-  const f = s.f;
+  const f = s.f, date = dateParts(f.date);
   const cat = { all: 'Lunches for all to be provided at ', talent: 'Lunches for talent to be provided at ', crew: 'Lunches for crew to be provided at ' }[f.cateringFor];
   return {
     fields: {
-      title: [f.shootTitle, f.jobNumber].filter(x => x?.trim()).join(' – ').toUpperCase(),
-      date: longDate(f.date), location: f.location, studio: f.studio,
+      title: [f.shootTitle, f.jobNumber].filter(x => x?.trim()).join(' – '),
+      dateDay: date.day, dateOrdinal: date.ordinal, dateMonthYear: date.monthYear, location: f.location, studio: f.studio,
       contact: [f.producerContact, SETTINGS.productionEmail].filter(x => x?.trim()).join('; '),
-      callCrew: f.callCrew, callTalent: f.callTalent, callClient: f.callClient,
+      callCrew: f.callCrew, callTalent: f.callTalent, callClientLabel: f.callClientLabel, callClient: f.callClient,
       clientHeading: f.clientHeading, catering: f.catering ?? (cat ? `${cat}${f.lunchTime || SETTINGS.lunchTime}.` : 'No lunch provided. Please bring your own.'),
       wrap: f.wrap ?? SETTINGS.wrapText,
       police: f.police
@@ -198,7 +207,6 @@ function exportData(s) {
   };
 }
 
-/* ---------- Rendering ---------- */
 /* ---------- Glass pill dropdowns ---------- */
 function options(kind) {
   if (kind === 'client') {
@@ -263,6 +271,9 @@ async function openSheet() {
   const draft = await loadDraft(jobKey(sh));
   state.sheet = draft || fromJob(sh, sh.date);
   state.sheet.f.wrap ??= SETTINGS.wrapText;
+  // Sheets saved before the December 2026 template.
+  state.sheet.f.callClientLabel ??= 'Client';
+  state.sheet.f.studio = sheetStudio(state.sheet.f.studio);
   if (!state.sheet.f.police?.trim()) state.sheet.f.police = SETTINGS.nearestPolice;
   $('draftState').textContent = draft ? `Edited ${new Date(draft.savedAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}` : '';
   $('exportMsg').textContent = '';
@@ -298,6 +309,66 @@ function renderEditor() {
 const ed = (path, v, ph, opt) => `<span class="ed${String(v ?? '').trim() ? '' : opt ? ' empty opt' : ' empty'}" contenteditable="plaintext-only" spellcheck="true" role="textbox" aria-label="${esc(ph)}" data-p="${path}" data-ph="${esc(ph)}">${esc(v ?? '')}</span>`;
 const rowX = (list, i) => `<button type="button" class="row-x" data-del="${list}" data-i="${i}" aria-label="Remove row" title="Remove row">×</button>`;
 const addBtn = (list, label) => `<button type="button" class="row-add" data-add="${list}">+ ${label}</button>`;
+/* ---------- Client logo ---------- */
+// A logo added on this sheet comes first, then the built-in one, then one added earlier in this browser for the same client.
+const LOGO_KEY = client => 'seventy7-callsheet:logo:' + clientName(client).toLowerCase();
+const clientOf = s => shoot(s.jobId, s.f.date)?.client || state.client || '';
+function sheetLogo(s) {
+  const client = clientOf(s), name = clientName(client);
+  if (s.logo) return { ...s.logo, name };
+  const own = logoFor(client);
+  if (own) return { src: window.CALL_SHEET_LOGOS?.[own.file] || `assets/logos/${own.file}`, w: own.w, h: own.h, name };
+  try { const saved = JSON.parse(localStorage.getItem(LOGO_KEY(client)) || 'null'); if (saved) return { ...saved, name }; } catch {}
+  return null;
+}
+async function logoBytes(src) {
+  if (src.startsWith('data:')) return Uint8Array.from(atob(src.slice(src.indexOf(',') + 1)), c => c.charCodeAt(0));
+  const r = await fetch(src); if (!r.ok) throw Error('The client logo could not be loaded.');
+  return new Uint8Array(await r.arrayBuffer());
+}
+async function wordData(s) {
+  const logo = sheetLogo(s);
+  return { ...exportData(s), logo: logo && { ...logo, bytes: await logoBytes(logo.src) } };
+}
+// Any picture the browser can open becomes a PNG cropped to the artwork, small enough to save with the sheet.
+async function readLogo(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image(); img.src = url;
+    await img.decode().catch(() => { throw Error('That file could not be opened as a picture. Try a PNG or JPG.'); });
+    const draw = (sx, sy, sw, sh, w, h) => { const c = Object.assign(document.createElement('canvas'), { width: w, height: h }); c.getContext('2d', { willReadFrequently: true }).drawImage(img, sx, sy, sw, sh, 0, 0, w, h); return c; };
+    const iw = img.naturalWidth || 600, ih = img.naturalHeight || 300, k = Math.min(1, 1000 / Math.max(iw, ih));
+    const w = Math.max(1, Math.round(iw * k)), h = Math.max(1, Math.round(ih * k));
+    const px = draw(0, 0, iw, ih, w, h).getContext('2d').getImageData(0, 0, w, h).data;
+    let x0 = w, y0 = h, x1 = -1, y1 = -1;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      if (px[i + 3] < 12 || Math.min(px[i], px[i + 1], px[i + 2]) > 244) continue; // see-through or white
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+    }
+    if (x1 < 0) throw Error('That logo is white, so it would not show on the sheet. Try a dark version.');
+    const cw = x1 - x0 + 1, ch = y1 - y0 + 1;
+    for (let max = 700; ; max *= 0.8) {
+      const s = Math.min(1, max / Math.max(cw, ch)), ow = Math.max(1, Math.round(cw * s)), oh = Math.max(1, Math.round(ch * s));
+      const src = draw(x0 / k, y0 / k, cw / k, ch / k, ow, oh).toDataURL('image/png');
+      if (src.length < 120000 || max < 150) return { src, w: ow, h: oh };
+    }
+  } finally { URL.revokeObjectURL(url); }
+}
+async function addLogo(file) {
+  const s = state.sheet; if (!s || !file) return;
+  try {
+    s.logo = await readLogo(file);
+    try { localStorage.setItem(LOGO_KEY(clientOf(s)), JSON.stringify(s.logo)); } catch {}
+    $('exportMsg').textContent = ''; renderPreview(); saveDraft();
+  } catch (e) { $('exportMsg').textContent = e.message; }
+}
+const HEAD_CM = 18.88; // width of the page header in the Word template, so the preview keeps its proportions
+function logoHtml(s) {
+  const logo = sheetLogo(s);
+  if (!logo) return '<button type="button" class="logo-slot empty" title="Add the client logo">Add client logo</button>';
+  return `<button type="button" class="logo-slot" title="Change logo" aria-label="${esc(logo.name)} logo. Click to change it" style="width:${(logoSize(logo.w, logo.h).width / HEAD_CM * 100).toFixed(2)}%"><img src="${esc(logo.src)}" alt="${esc(logo.name)}" width="${logo.w}" height="${logo.h}"></button>`;
+}
 function renderPreview() {
   const s = state.sheet, f = s.f;
   const d = exportData(s);
@@ -308,33 +379,38 @@ function renderPreview() {
   const sched = s.schedule.map((r, i) => `<tr><td>${cell('schedule', i, 'time', 'Time')}</td><td>${cell('schedule', i, 'activity', 'Activity')}${rowX('schedule', i)}</td></tr>`).join('');
   const lunch = ed('f.catering', d.fields.catering, 'Lunch details');
   $('preview').innerHTML = `
-  <div class="head"><img src="${esc(window.CALL_SHEET_LOGO || 'assets/call-sheet-logo.png')}" alt="Seventy7"><span>CALL SHEET</span></div>
-  <p class="title">${ed('f.shootTitle', f.shootTitle, 'SHOOT BRIEF/TITLE')} – ${ed('f.jobNumber', f.jobNumber, 'JOB NUMBER')}</p>
-  <div class="kv"><span>Date</span><span>${esc(d.fields.date)}</span><span>Location</span><span>${ed('f.location', f.location, 'Address')}</span><span>Studio</span><span>${ed('f.studio', f.studio, 'Studio, set')}</span><span>Contact</span><span>${ed('f.producerContact', f.producerContact, 'Producer cell or Teams phone')}; ${esc(SETTINGS.productionEmail)}</span></div>
+  <div class="head"><img src="${esc(window.CALL_SHEET_LOGO || 'assets/call-sheet-logo.png')}" alt="Seventy7">${logoHtml(s)}</div>
+  <h2 class="name">Call Sheet</h2>
+  <p class="title">${ed('f.shootTitle', f.shootTitle, 'Shoot brief/title')} – ${ed('f.jobNumber', f.jobNumber, 'job number')}</p>
+  <div class="kv"><span>Date</span><span>${esc(d.fields.dateDay)}<sup>${esc(d.fields.dateOrdinal)}</sup> ${esc(d.fields.dateMonthYear)}</span><span>Location</span><span>${ed('f.location', f.location, 'Address')}</span><span>Studio</span><span>${ed('f.studio', f.studio, '6 Set 2')}</span><span>Contact</span><span>${ed('f.producerContact', f.producerContact, 'Producer cell or Teams phone')}; ${esc(SETTINGS.productionEmail)}</span></div>
   <hr><h3>Call times:</h3>
-  <div class="kv"><span>Crew</span><span>${ed('f.callCrew', f.callCrew, '9.00 am')}</span><span>Talent</span><span>${ed('f.callTalent', f.callTalent, '9.00 am')}</span><span>Client</span><span>${ed('f.callClient', f.callClient, '9.00 am')}</span></div>
+  <div class="kv"><span>Crew</span><span>${ed('f.callCrew', f.callCrew, '9.00 am')}</span><span>Talent</span><span>${ed('f.callTalent', f.callTalent, '9.00 am')}</span><span>${ed('f.callClientLabel', f.callClientLabel, 'Client')}</span><span>${ed('f.callClient', f.callClient, '9.00 am')}</span></div>
   <p class="red">Everyone attending must sign in at the studio on arrival and sign out on departure.</p>
-  <p class="it">This is a fire safety measure and must be adhered to, please sign in as a visitor for your producer or account manager.</p>
+  <p>This is a fire safety measure and must be adhered to, please sign in as a visitor for your producer or account manager.</p>
   <hr><h3>Crew:</h3><table>${crew}</table>${addBtn('crew', 'Add crew')}
   <h3>Talent:</h3><table>${talent}</table>${addBtn('talent', 'Add talent')}
-  <p class="it">n.b. All models please come with seamless nude underwear and tidy nails (hands and toes).</p>
-  <h3>${ed('f.clientHeading', f.clientHeading, 'CLIENT NAME:')}</h3><table>${client}</table>${addBtn('client', 'Add client contact')}
+  <p>n.b. All models please come with seamless nude underwear and tidy nails (hands and toes).</p>
+  <h3>${ed('f.clientHeading', f.clientHeading, 'CLIENT:')}</h3><table>${client}</table>${addBtn('client', 'Add client contact')}
   <h3>Point of contact:</h3><p class="redb">For any questions or issues on set please speak to your Producer.</p><p class="redb">For any equipment support, please speak to your Producer or the Studio Assistant.</p>
-  <hr><h3>Shoot day schedule</h3><table>${sched}</table>${addBtn('schedule', 'Add schedule row')}
-  <hr><h3>Shoot notes</h3>
+  <hr class="page"><h3>Shoot day schedule:</h3><table class="times">${sched}</table>${addBtn('schedule', 'Add schedule row')}
+  <hr><h3>Shoot notes:</h3>
   <div class="kv wide"><span>Catering</span><span>${lunch}</span><span>Wrap</span><span>${ed('f.wrap', d.fields.wrap, 'Wrap time and details')}</span>
   <span>BTS + content</span><span>No behind-the-scenes, social or other content with any product or aspects of the shoot creative to be shared until the project is live. Please check with your producer or client contact for dates, or if you want to check whether any shots are safe to share.</span>
   <span>Health and Safety</span><span>Please report any accidents to the producer immediately.<br>If any hazardous situation is identified, please report this to the producer immediately and call a stop to any work that endangers the safety of yourself or others until it is resolved.<ul><li>Nearest Hospital: Chelsea and Westminster Hospital</li><li>Nearest Police: ${ed('f.police', f.police, 'Nearest police station')}</li><li>Non-emergency healthline: 111</li></ul>Any electrical equipment brought on set needs to be safety tagged and tested.</span></div>
-  <hr><h3>Location</h3>
-  <p><b>Public Transport:</b><br>We are based on Peterborough Road, a 15-minute walk from the District Line at Parsons Green Station or the overground at Imperial Wharf station, and a 10-minute walk from Southwestern Railway at Wandsworth Town Station.</p>
-  <img class="map" src="${window.CALL_SHEET_MAP_STUDIO || 'assets/map-studio.jpg'}" alt="Map showing the Seventy7 studio on Peterborough Road, near Hurlingham Park and the river">
-  <p><b>Driving</b><br>Please note, the area is part of a ‘Clean Air Neighbourhood,’ if driving to the studios please refer to the map below. If you pass through the cameras shown you will receive a fine.<br>More information available here: <a href="https://www.lbhf.gov.uk/transport-and-roads/clean-air-neighbourhoods/south-fulham-clean-air-neighbourhood-project" target="_blank" rel="noopener">lbhf.gov.uk South Fulham Clean Air Neighbourhood</a></p>
-  <img class="map" src="${window.CALL_SHEET_MAP_CLEAN_AIR || 'assets/map-clean-air.jpg'}" alt="South Fulham Clean Air Neighbourhood map showing entry points and traffic cameras">
-  <p><b>Parking:</b><br>Secure off-street parking is available on site for £20 per day.<br>If you have booked parking client service will share directions with you.</p>`;
+  <hr class="page"><h3>Location:</h3>
+  <div class="kv wide"><span>Public Transport:</span><span>We are based on Peterborough Road, a 15-minute walk from the District Line at Parsons Green Station or the overground at Imperial Wharf station, and a 10-minute walk from Southwestern Railway at Wandsworth Town Station.
+  <img class="map" src="${window.CALL_SHEET_MAP_STUDIO || 'assets/map-studio.jpg'}" alt="Map showing the Seventy7 studio on Peterborough Road, near Hurlingham Park and the river"></span>
+  <span>Driving:</span><span>Please note, the area is part of a ‘Clean Air Neighbourhood,’ if driving to the studios please refer to the map below. If you pass through the cameras shown you will receive a fine.<br>More information available here: <a href="https://www.lbhf.gov.uk/transport-and-roads/clean-air-neighbourhoods/south-fulham-clean-air-neighbourhood-project" target="_blank" rel="noopener">https://www.lbhf.gov.uk/transport-and-roads/clean-air-neighbourhoods/south-fulham-clean-air-neighbourhood-project</a>
+  <img class="map" src="${window.CALL_SHEET_MAP_CLEAN_AIR || 'assets/map-clean-air.jpg'}" alt="South Fulham Clean Air Neighbourhood map showing entry points and traffic cameras"></span>
+  <span>Parking:</span><span>Secure off-street parking is available on site for £20 per day.<br>If you have booked parking client service will share directions with you.</span></div>
+  <footer><p><b>SEVENTY7 MANCHESTER LIMITED</b><br>St Thomas’s Parish Rooms, Niven Street, Manchester M12 6PQ, United Kingdom<br>Company Reg. No. 121 1027 Vat Reg. No. 150 2202 32</p>
+  <p><b>SEVENTY7 LONDON LIMITED</b><br>Unit 16, The Piper Building, Peterborough Road, London SW6 3EF, United Kingdom<br>Company Reg. No. 840 9690 Vat Reg. No. 312 6204 50</p>
+  <p><b>SEVENTY7 GROUP LIMITED</b><br>Company Reg. No. 100 94686 Vat Reg. No. 314 9383 94</p><p><b>SEVENTY7GROUP.COM</b></p></footer>`;
   updateCounts();
 }
+const blanks = () => $('preview').querySelectorAll('.ed.empty:not(.opt), .logo-slot.empty').length;
 function updateCounts() {
-  const left = $('preview').querySelectorAll('.ed.empty:not(.opt)').length;
+  const left = blanks();
   $('leftCount').textContent = left ? `${left} ${left === 1 ? 'item' : 'items'} still to fill` : 'Everything is filled';
   $('leftCount').classList.toggle('ok', !left);
   $('readyState').textContent = left ? `Nearly ready: ${left} to fill` : 'Ready to send';
@@ -379,7 +455,7 @@ let templateBytes = null;
 async function template() {
   if (templateBytes) return templateBytes;
   if (window.CALL_SHEET_TEMPLATE_B64) templateBytes = Uint8Array.from(atob(window.CALL_SHEET_TEMPLATE_B64), c => c.charCodeAt(0));
-  else { const r = await fetch('assets/call-sheet-template.docx?v=4'); if (!r.ok) throw Error('The call sheet template could not be loaded.'); templateBytes = await r.arrayBuffer(); }
+  else { const r = await fetch('assets/call-sheet-template.docx?v=5'); if (!r.ok) throw Error('The call sheet template could not be loaded.'); templateBytes = await r.arrayBuffer(); }
   return templateBytes;
 }
 async function saveFile(blob, name) {
@@ -392,10 +468,10 @@ async function saveFile(blob, name) {
 function fileName(sheet) { const s = sheet.f; return `Call Sheet - ${[s.shootTitle, s.jobNumber].filter(x => x?.trim()).join(' ').replace(/[\\/:*?"<>|]+/g, '-')} - ${s.date}.docx`; }
 async function download() {
   writeDraft();
-  const left = $('preview').querySelectorAll('mark').length, name = fileName(state.sheet);
+  const left = blanks(), name = fileName(state.sheet);
   $('exportMsg').textContent = 'Building the Word file…';
   try {
-    await saveFile(await buildCallSheetDocx(await template(), exportData(state.sheet)), name);
+    await saveFile(await buildCallSheetDocx(await template(), await wordData(state.sheet)), name);
     $('exportMsg').textContent = left ? `Downloaded. ${left} highlighted ${left === 1 ? 'item is' : 'items are'} still blank.` : 'Downloaded.';
   } catch (e) { $('exportMsg').textContent = `Download did not complete${e?.message ? ': ' + e.message : '.'}`; }
 }
@@ -455,7 +531,7 @@ async function outlookDraft(useMailto) {
   if (DEMO || !state.api) { msg.textContent = 'Outlook is open with the email and a sample link. On the live site the link downloads this call sheet.'; return; }
   msg.textContent = 'Outlook is open. Putting the latest call sheet behind the link…';
   try {
-    const docx = await buildCallSheetDocx(await template(), exportData(s));
+    const docx = await buildCallSheetDocx(await template(), await wordData(s));
     await state.api(`/api/share?key=${encodeURIComponent(s.key)}`, { method: 'PUT', body: { name: fileName(s), b64: await toBase64(docx) } });
     msg.textContent = 'Ready. The link in the email downloads this call sheet. Check the recipients and send.';
   } catch (e) { msg.textContent = `Outlook is open, but the call sheet could not be uploaded${e?.message ? ': ' + e.message : '.'} Click Open in Outlook again before sending.`; }
@@ -528,6 +604,7 @@ function bind() {
   pv.addEventListener('focusout', e => { if (e.target.closest('.ed')) writeDraftSoon(); });
   pv.addEventListener('click', e => {
     const s = state.sheet; if (!s) return;
+    if (e.target.closest('.logo-slot')) { $('logoFile').click(); return; }
     const del = e.target.closest('.row-x'), add = e.target.closest('.row-add');
     if (del) { s[del.dataset.del].splice(+del.dataset.i, 1); renderEditor(); saveDraft(); }
     if (add) {
@@ -542,6 +619,7 @@ function bind() {
     state.sheet = fromJob(sh, sh.date); state.dirty = true; writeDraft();
     $('draftState').textContent = ''; renderEditor();
   };
+  $('logoFile').onchange = e => { addLogo(e.target.files[0]); e.target.value = ''; };
   $('downloadBtn').onclick = download;
   $('outlookBtn').onclick = () => outlookDraft(false);
   $('mailtoBtn').onclick = () => outlookDraft(true);
