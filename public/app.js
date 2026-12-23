@@ -132,7 +132,8 @@ async function loadJobs(refresh) {
   $('syncText').textContent = 'Reading WorkBook…'; $('syncDot').classList.remove('warn');
   try {
     state.data = DEMO ? demoData() : await state.api(`/api/jobs${refresh ? '?refresh=1' : ''}`);
-    const first = todayLocal(), last = shiftDay(first, 7);
+    const first = todayLocal(), last = state.data.end || shiftDay(first, 7);
+    state.data.end = last;
     state.data.jobs = (state.data.jobs || []).map(j => ({ ...j, days: (j.days || []).filter(x => x.date >= first && x.date <= last) })).filter(j => j.days.length);
     const at = new Date(state.data.extractedAt);
     $('syncText').textContent = DEMO ? 'Sample data' : `WorkBook read ${at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`;
@@ -225,6 +226,9 @@ const PICKERS = {
 const valueOf = k => ({ client: state.client, job: state.jobId, date: state.date })[k];
 const enabled = k => k === 'client' ? jobs().length > 0 : k === 'job' ? !!state.client : !!state.jobId;
 function renderPickers() {
+  const none = !!state.data && !jobs().length;
+  $('emptyNote').hidden = !none;
+  if (none) $('emptyNote').textContent = `No shoots are scheduled in WorkBook between today and ${shortDate(state.data.end)}. A shoot shows here once it is booked in WorkBook.`;
   for (const k of Object.keys(PICKERS)) {
     const p = PICKERS[k], v = valueOf(k), open = state.open === k, shown = v != null ? p.show(v) : '';
     const opts = open ? options(k) : [];

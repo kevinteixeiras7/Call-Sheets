@@ -29,6 +29,7 @@ main{padding:clamp(12px,3vw,40px) clamp(16px,3vw,48px) 60px;max-width:1500px;mar
 .hero h1{font-size:clamp(38px,6vw,68px)}
 .lede{font-size:17px;color:var(--muted);margin:12px auto 30px;max-width:56ch}
 .demo-note{font-size:13px;color:var(--muted);margin:16px 0 0}
+.empty-note{font-size:16px;font-weight:500;color:var(--ink);margin:22px auto 0;max-width:56ch;text-wrap:balance}
 /* the three pill dropdowns */
 .pickers{display:flex;align-items:center;gap:8px;padding:10px;border-radius:999px;max-width:1040px;margin:auto}
 .picker{flex:1 1 0;position:relative}
