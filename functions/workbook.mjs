@@ -127,6 +127,9 @@ export async function scheduledJobs(request, roster, start, end) {
 }
 export { addDays };
 
+// The list looks one week ahead. Two weeks while the tool is being tested, until 28 December 2026.
+export const daysAhead = today => today < '2026-12-28' ? 14 : 7;
+
 // Studio room and assistants from Daily Schedule's own placement and rota.
 export function placementFor(live, rota, date, jobId) {
   const shoots = (live?.shoots || []).filter(s => s.date === date && s.jobId === jobId);

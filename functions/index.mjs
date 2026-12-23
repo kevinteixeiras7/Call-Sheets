@@ -3,7 +3,7 @@ import { initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getDatabase } from 'firebase-admin/database';
 import { randomBytes } from 'node:crypto';
-import { workbookClient, scheduledJobs, placementFor, addDays } from './workbook.mjs';
+import { workbookClient, scheduledJobs, placementFor, addDays, daysAhead } from './workbook.mjs';
 import { freelancerEmails, addFreelancerEmails } from './freelancers.mjs';
 
 initializeApp({ databaseURL: 'https://seventy7-daily-schedule-prod-default-rtdb.europe-west1.firebasedatabase.app' });
@@ -46,12 +46,12 @@ export const callSheetApi = onRequest({ region: 'europe-west2', timeoutSeconds: 
     const db = getDatabase();
     const path = req.path, q = req.query || {};
 
-    // Every client job scheduled in WorkBook from today to one week ahead.
+    // Every client job scheduled in WorkBook from today to one week ahead (daysAhead).
     if (path === '/api/jobs' && req.method === 'GET') {
-      const today = todayLondon(), start = today, end = addDays(today, 7);
+      const today = todayLondon(), start = today, end = addDays(today, daysAhead(today));
       const cacheRef = db.ref('callSheets/cache/jobs');
       const cached = (await cacheRef.get()).val();
-      let data = cached && cached.start === start && q.refresh !== '1' && Date.now() - Date.parse(cached.extractedAt) < CACHE_MS ? cached : null;
+      let data = cached && cached.start === start && cached.end === end && q.refresh !== '1' && Date.now() - Date.parse(cached.extractedAt) < CACHE_MS ? cached : null;
       if (!data) {
         const config = JSON.parse((await db.ref('dailySchedule/sourceConfig').get()).val() || '{}');
         if (!Array.isArray(config.roster)) throw Object.assign(Error('The resource roster is not configured.'), { status: 503 });
