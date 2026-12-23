@@ -28,7 +28,7 @@ Everything stays editable. Edits save automatically to the database (`callSheets
 
 ## Lists and sending
 
-- The job and date lists cover today and the next seven days only.
+- The job and date lists cover today and the next seven days (two weeks until 28 December 2026, while testing: `daysAhead` in functions/workbook.mjs). When WorkBook has no shoots in that time, the page says so.
 - **Open in Outlook** opens a new message in the Outlook app (`ms-outlook://`), addressed to everyone on the sheet except the producer, with a link that downloads the Word call sheet. The link stays the same for a sheet and stops working 45 days after the shoot. "Use your default email app" does the same through `mailto:`.
 
 ## Client logos
