@@ -10,6 +10,7 @@ API: Firebase function `callSheetApi` (codebase `call-sheets`, `europe-west2`) i
 | Call sheet field | Source |
 | --- | --- |
 | Shoot title, job number, client heading | WorkBook job (`JobName`, `Id`, `CustomerName`) |
+| Client logo, top right | `public/logos.js`, matched on the client's name in WorkBook (see below) |
 | Date | The day chosen |
 | Crew (photographer, stylist, HMU, assistant, art director, video) | WorkBook bookings that day on the job's tasks, role from the task name |
 | Talent | WorkBook bookings on talent/model tasks, otherwise "No talent booked" |
@@ -28,17 +29,22 @@ Everything stays editable. Edits save automatically to the database (`callSheets
 ## Lists and sending
 
 - The job and date lists cover today and the next seven days only.
-- **Open in Outlook** saves a draft email (.eml) with the Word call sheet attached and the subject filled in. Opening it in desktop Outlook gives a new message; add the recipients there.
+- **Open in Outlook** opens a new message in the Outlook app (`ms-outlook://`), addressed to everyone on the sheet except the producer, with a link that downloads the Word call sheet. The link stays the same for a sheet and stops working 45 days after the shoot. "Use your default email app" does the same through `mailto:`.
+
+## Client logos
+
+- Built-in logos are PNGs in `public/assets/logos/`, listed in `public/logos.js`. To add one, crop the picture to the artwork, save it there as a PNG with a clear or white background, and add a line to `LOGOS` with its size in pixels. Raise the `?v=` on the `logos.js` import in `app.js` and on `app.js` in `index.html`.
+- `docx.js` sizes every logo to the same visual area, inside the header space of the Word template, so wide and square logos look balanced.
+- When a client has no logo, the sheet shows "Add client logo". A picture added there is saved with that sheet and remembered in that browser for the client's next sheets.
 
 ## Setup (once)
 
 1. Create a GitHub repository `Call-Sheets`, push this folder, and turn on Pages with "GitHub Actions" as the source.
 2. Deploy the API: `npm ci --prefix functions` then `firebase deploy --only functions:call-sheets --project seventy7-daily-schedule-prod`.
-3. Fill `public/settings.js` (nearest police station).
 
 ## Checks
 
 `node --test test/*.test.mjs` runs the WorkBook extraction against a mocked WorkBook.
 The extraction uses the same WorkBook calls Daily Schedule already relies on, plus `GET /resource/{Id}` for phone and email. The first live run should be checked against WorkBook for one job: in particular that task start times carry a time of day, and that `ResponsibleId` / `JobResponsibleId` match who you treat as producer and client services.
 
-`scripts/make-template.py` rebuilds `public/assets/call-sheet-template.docx` from a new version of the Word template.
+`scripts/make-template.py` rebuilds `public/assets/call-sheet-template.docx` from the Word template (S7 Call Sheet LDN, December 2026). It stops if a yellow field has been left without a value.
